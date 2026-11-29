@@ -33,8 +33,10 @@ with two files attached: the package (`cabby-web-<version>.tgz`) and the single-
 5. Create the GitHub release with both files, using the changelog section as the notes:
 
    ```sh
+   awk '/^## 0.1.0/{f=1;next} /^## /{f=0} f' CHANGELOG.md > release-notes.md
    gh release create v0.1.0 cabby-web-0.1.0.tgz dist/cabby-web.min.js \
-     --title "0.1.0" --notes-file <(sed -n '/^## 0.1.0/,/^## /p' CHANGELOG.md | sed '1d;$d')
+     --title "0.1.0" --notes-file release-notes.md
+   rm release-notes.md
    ```
 
 6. Update the copy of the client in cabby-rails (see its README).
