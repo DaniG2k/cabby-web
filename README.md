@@ -1,0 +1,127 @@
+# @cabby/web
+
+The browser client for [Cabby](https://github.com/DaniG2k/cabby), the real-time server. No
+dependencies, about 3 KB minified and gzipped. Missed messages come back after a short
+disconnect; signed streams, whispers and presence work out of the box.
+
+## Install
+
+```sh
+npm install @cabby/web
+```
+
+## Quick start
+
+```js
+import { createClient } from "@cabby/web";
+
+const cabby = createClient("wss://cable.example.com/cable");
+const room = cabby.stream("room-1");
+room.on("message", (data) => console.log(data));
+```
+
+A channel of your app, an action, a whisper and presence:
+
+```js
+const chat = cabby.channel("ChatChannel", { room: 1 });
+await chat.ready();
+chat.perform("speak", { text: "hi" });
+
+const room = cabby.signedStream(signedName); // from Cabby.sign_stream in cabby-rails
+room.whisper({ typing: true });
+room.presence.join(user.id, { name: user.name });
+room.on("presence", ({ type, id }) => console.log(type, id)); // "join" or "leave"
+const { total, records } = await room.presence.info();
+```
+
+## API
+
+`createClient(url, options)` returns a client and connects it. A relative URL (`"/cable"`)
+resolves against the page.
+
+| Option | Default | |
+|---|---|---|
+| `token` | none | A JWT, or a function returning one (or a promise), called before each connection attempt |
+| `reconnect` | `{ minDelay: 500, maxDelay: 10000 }` | Retry delays in ms, doubling with jitter; `false` to stay disconnected |
+| `pingInterval` | `3000` | The server's `--ping_interval`, in ms |
+| `missedPings` | `2` | Pings that may go missing before the connection counts as dead and is replaced |
+| `WebSocket` | the global one | A WebSocket implementation, for runtimes without a global |
+| `autoConnect` | `true` | `false` waits for `connect()` |
+
+Client:
+
+- `stream(name)`, `signedStream(signedName)`, `turboStream(signedName)`,
+  `channel(name, params)`: a subscription (the same identifier gives the same one).
+- `connect()`, `close()`; `state` (`idle`, `connecting`, `connected`, `closed`), `sessionId`,
+  `restored`.
+- `on("connect", ({ restored, reconnected }) => ...)`,
+  `on("disconnect", ({ reason, willReconnect }) => ...)`. `on` returns a function that removes
+  the listener.
+
+Subscription:
+
+- `ready()`: resolves when the server confirms, rejects when it refuses.
+- `perform(action, data)`, `whisper(data)`: `false` when not subscribed (nothing is sent).
+- `presence.join(id, info)`, `presence.leave()`, `presence.info()`.
+- `unsubscribe()`; `state` (`pending`, `subscribed`, `rejected`, `closed`), `identifier`.
+- Events: `message` `(data, { stream, epoch, offset })`, `subscribe` `({ restored })`,
+  `reject`, `presence` `({ type, id, info })`, `history` `({ ok })`.
+
+The token goes to the server as the WebSocket subprotocol `cabby-token.<jwt>`. When the server
+answers `token_expired`, a client with a token function reconnects with a new token; any other
+`reconnect: false` from the server stops the client.
+
+## Recovery
+
+The client remembers the session id from the server's welcome and the stream position
+(`stream`, `epoch`, `offset`) of each message. On reconnect it sends the session id as `?sid=`:
+
+- Session restored: the server keeps the subscriptions; the client asks each one for the
+  messages after its last position.
+- Not restored: the client subscribes again with the same history request.
+
+Streams with no known position are asked from the time of the last server ping. Messages are
+delivered once and in stream order; `history` reports `{ ok: false }` when the server could not
+send them. Both need a broker on the server (`--broker=memory` or `--presets=broker`, or the
+Redis, NATS, SQLite or PostgreSQL broker); without one the subscriptions still come back.
+
+## Server flags
+
+| Feature | Cabby flags |
+|---|---|
+| `stream(name)` | `--public_streams` (or `--public`) |
+| `signedStream(name)` | `--streams_secret` (or `--secret`) |
+| `turboStream(name)` | `--turbo_streams`, with `--turbo_streams_secret`, `--streams_secret` or `--secret` |
+| Whispers | on for public streams; `--streams_whisper` for signed ones |
+| Presence, history, restored sessions | a broker, e.g. `--broker=memory` |
+| JWT | `--jwt_secret` (`--enforce_jwt` to require it) |
+
+## Not supported yet
+
+- Durable Streams over HTTP
+- the SSE fallback
+- the Pusher protocol
+- msgpack and protobuf encodings
+
+## Compatibility
+
+Cabby 0.5.5 or later. Current browsers; Node 22 or later (global `WebSocket`); other runtimes with
+the `WebSocket` option. The server also works with `@rails/actioncable` and `@anycable/web`.
+
+## Development
+
+```sh
+npm install
+npm run typecheck
+npm test                                        # unit tests, scripted socket
+CABBY_BIN=/path/to/cabby npm run test:integration
+npm run build && npm run size && npm run smoke
+```
+
+The integration tests start the `cabby` binary that `CABBY_BIN` names, or the one on the `PATH`,
+and are skipped without one. The tests run the TypeScript sources directly, which needs a Node
+that strips types (22.18 or later).
+
+## License
+
+MIT
