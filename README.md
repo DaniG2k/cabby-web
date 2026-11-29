@@ -45,6 +45,7 @@ resolves against the page.
 | `reconnect` | `{ minDelay: 500, maxDelay: 10000 }` | Retry delays in ms, doubling with jitter; `false` to stay disconnected |
 | `pingInterval` | `3000` | The server's `--ping_interval`, in ms |
 | `missedPings` | `2` | Pings that may go missing before the connection counts as dead and is replaced |
+| `historyTimeout` | `5000` | How long a subscription waits for the answer to a history request, in ms |
 | `WebSocket` | the global one | A WebSocket implementation, for runtimes without a global |
 | `autoConnect` | `true` | `false` waits for `connect()` |
 
@@ -80,10 +81,17 @@ The client remembers the session id from the server's welcome and the stream pos
   messages after its last position.
 - Not restored: the client subscribes again with the same history request.
 
-Streams with no known position are asked from the time of the last server ping. Messages are
-delivered once and in stream order; `history` reports `{ ok: false }` when the server could not
-send them. Both need a broker on the server (`--broker=memory` or `--presets=broker`, or the
-Redis, NATS, SQLite or PostgreSQL broker); without one the subscriptions still come back.
+A stream the client has a position for is asked from that position; the server uses `since`
+(the time of the last server ping, in seconds) only for streams the client has received nothing
+from, so a message is not delivered twice. Being in whole seconds, `since` can also bring messages
+published up to a second before the subscription began. Messages are delivered in stream order;
+`history` reports `{ ok: false }` when the server could not send them, or did not answer within
+`historyTimeout` (the held messages are then delivered as they arrived, and the next reconnect
+asks again from the same point).
+
+Restored sessions and history need a broker on the server (`--broker=memory` or
+`--presets=broker`, or the Redis, NATS, SQLite or PostgreSQL broker); without one the
+subscriptions still come back.
 
 ## Server flags
 
@@ -105,8 +113,9 @@ Redis, NATS, SQLite or PostgreSQL broker); without one the subscriptions still c
 
 ## Compatibility
 
-Cabby 0.5.5 or later. Current browsers; Node 22 or later (global `WebSocket`); other runtimes with
-the `WebSocket` option. The server also works with `@rails/actioncable` and `@anycable/web`.
+Cabby 0.5.5 or later (tested with 0.5.5). Current browsers. The package targets Node 22 or later
+(global `WebSocket`) and was tested on Node 25.8.1; other runtimes work with the `WebSocket`
+option. The server also works with `@rails/actioncable` and `@anycable/web`.
 
 ## Development
 
@@ -119,8 +128,8 @@ npm run build && npm run size && npm run smoke
 ```
 
 The integration tests start the `cabby` binary that `CABBY_BIN` names, or the one on the `PATH`,
-and are skipped without one. The tests run the TypeScript sources directly, which needs a Node
-that strips types (22.18 or later).
+and are skipped without one. The tests run the TypeScript sources directly through Node's type
+stripping; they were run on Node 25.8.1.
 
 ## License
 

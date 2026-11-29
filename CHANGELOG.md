@@ -11,6 +11,8 @@ The first release: a browser connects to Cabby and keeps its messages across sho
 - Session recovery: the previous session id goes as `?sid=`; a restored session asks for the
   missed messages with `history`, one that is not restored subscribes again with them. Messages
   are delivered once and in stream order; `restored` and the `history` event say what happened.
+  A history request that gets no answer within `historyTimeout` (5 s) stops holding messages and
+  is asked again on the next reconnect.
 - Public streams, signed streams and Turbo signed stream names; channels with params and
   `perform`.
 - Whispers, and presence: `join`, `leave`, `info` and join/leave events, joined again after a
