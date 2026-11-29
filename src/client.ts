@@ -61,57 +61,57 @@ export type ClientEvents = {
 type Frame = Record<string, any>;
 
 export class Client extends Emitter<ClientEvents> {
-  private readonly url: string;
-  private readonly options: ClientOptions;
-  private readonly Socket: WebSocketConstructor;
-  private readonly subs = new Map<string, Subscription>();
-  private readonly link: Link;
+  readonly #url: string;
+  readonly #options: ClientOptions;
+  readonly #Socket: WebSocketConstructor;
+  readonly #subs = new Map<string, Subscription>();
+  readonly #link: Link;
 
-  private current: ClientState = "idle";
-  private sid: string | undefined;
-  private wasRestored = false;
-  private everConnected = false;
-  private stopped = true;
-  private generation = 0;
-  private attempts = 0;
-  private ws: WebSocketLike | undefined;
-  private opened = false;
-  private welcomed = false;
-  private serverDisconnect: { reason: string; reconnect: boolean } | undefined;
-  private reconnectTimer: unknown;
-  private staleTimer: unknown;
+  #current: ClientState = "idle";
+  #sid: string | undefined;
+  #wasRestored = false;
+  #everConnected = false;
+  #stopped = true;
+  #generation = 0;
+  #attempts = 0;
+  #ws: WebSocketLike | undefined;
+  #opened = false;
+  #welcomed = false;
+  #serverDisconnect: { reason: string; reconnect: boolean } | undefined;
+  #reconnectTimer: unknown;
+  #staleTimer: unknown;
   /** The server's clock minus this one, in ms, from the last ping. */
-  private clockOffset = 0;
+  #clockOffset = 0;
 
   constructor(url: string, options: ClientOptions = {}) {
     super();
-    this.url = resolveUrl(url);
-    this.options = options;
+    this.#url = resolveUrl(url);
+    this.#options = options;
     const Socket = options.WebSocket ?? (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket;
     if (!Socket) throw new Error("no WebSocket implementation: pass one as the WebSocket option");
-    this.Socket = Socket;
-    this.link = {
-      send: (frame) => this.send(frame),
+    this.#Socket = Socket;
+    this.#link = {
+      send: (frame) => this.#send(frame),
       forget: (sub) => {
-        if (this.subs.get(sub.identifier) === sub) this.subs.delete(sub.identifier);
+        if (this.#subs.get(sub.identifier) === sub) this.#subs.delete(sub.identifier);
       },
-      serverNow: () => Math.floor((Date.now() + this.clockOffset) / 1000),
+      serverNow: () => Math.floor((Date.now() + this.#clockOffset) / 1000),
     };
     if (options.autoConnect !== false) this.connect();
   }
 
   get state(): ClientState {
-    return this.current;
+    return this.#current;
   }
 
   /** The session id from the last welcome; presented to the server on reconnect. */
   get sessionId(): string | undefined {
-    return this.sid;
+    return this.#sid;
   }
 
   /** Whether the last connection restored the previous session. */
   get restored(): boolean {
-    return this.wasRestored;
+    return this.#wasRestored;
   }
 
   /** A public stream (the server runs with --public_streams or --public). */
@@ -132,55 +132,55 @@ export class Client extends Emitter<ClientEvents> {
   /** A channel of the application, with its params. The same identifier gives the same subscription. */
   channel(name: string, params: Record<string, unknown> = {}): Subscription {
     const identifier = JSON.stringify({ channel: name, ...params });
-    const existing = this.subs.get(identifier);
+    const existing = this.#subs.get(identifier);
     if (existing) return existing;
-    const sub = new Subscription(identifier, this.link);
-    this.subs.set(identifier, sub);
-    if (this.welcomed) sub.resume(false);
+    const sub = new Subscription(identifier, this.#link);
+    this.#subs.set(identifier, sub);
+    if (this.#welcomed) sub.resume(false);
     return sub;
   }
 
   connect(): void {
-    if (this.current === "connecting" || this.current === "connected") return;
-    this.stopped = false;
-    this.attempts = 0;
-    this.open();
+    if (this.#current === "connecting" || this.#current === "connected") return;
+    this.#stopped = false;
+    this.#attempts = 0;
+    this.#open();
   }
 
   /** Closes the connection and stops reconnecting; connect() starts again. */
   close(): void {
-    if (this.stopped) return;
-    this.stopped = true;
-    this.generation++;
-    clearTimeout(this.reconnectTimer as number);
-    const ws = this.ws;
+    if (this.#stopped) return;
+    this.#stopped = true;
+    this.#generation++;
+    clearTimeout(this.#reconnectTimer as number);
+    const ws = this.#ws;
     if (ws) {
-      this.ended("client");
+      this.#ended("client");
       try {
         ws.close();
       } catch {
         // already closed
       }
     } else {
-      this.current = "closed";
+      this.#current = "closed";
       this.emit("disconnect", { reason: "client", willReconnect: false });
     }
   }
 
   // --- connection ---
 
-  private open(): void {
-    this.current = "connecting";
-    const generation = ++this.generation;
+  #open(): void {
+    this.#current = "connecting";
+    const generation = ++this.#generation;
     const proceed = (token: string | undefined) => {
-      if (generation === this.generation && !this.stopped) this.dial(token);
+      if (generation === this.#generation && !this.#stopped) this.#dial(token);
     };
     const retry = () => {
-      if (generation === this.generation && !this.stopped) this.scheduleReconnect();
+      if (generation === this.#generation && !this.#stopped) this.#scheduleReconnect();
     };
     let token: string | Promise<string> | undefined;
     try {
-      token = typeof this.options.token === "function" ? this.options.token() : this.options.token;
+      token = typeof this.#options.token === "function" ? this.#options.token() : this.#options.token;
     } catch {
       return retry();
     }
@@ -188,28 +188,28 @@ export class Client extends Emitter<ClientEvents> {
     else proceed(token as string | undefined);
   }
 
-  private dial(token: string | undefined): void {
+  #dial(token: string | undefined): void {
     const protocols = token ? [PROTOCOL, TOKEN_PROTOCOL + token] : [PROTOCOL];
     let ws: WebSocketLike;
     try {
-      ws = new this.Socket(this.sid ? withParam(this.url, "sid", this.sid) : this.url, protocols);
+      ws = new this.#Socket(this.#sid ? withParam(this.#url, "sid", this.#sid) : this.#url, protocols);
     } catch {
-      return this.scheduleReconnect();
+      return this.#scheduleReconnect();
     }
-    this.ws = ws;
-    this.opened = false;
-    this.welcomed = false;
-    this.serverDisconnect = undefined;
+    this.#ws = ws;
+    this.#opened = false;
+    this.#welcomed = false;
+    this.#serverDisconnect = undefined;
     ws.onopen = () => {
-      if (ws !== this.ws) return;
-      this.opened = true;
-      this.alive();
+      if (ws !== this.#ws) return;
+      this.#opened = true;
+      this.#alive();
     };
     ws.onmessage = (event: { data: unknown }) => {
-      if (ws === this.ws) this.receive(event.data);
+      if (ws === this.#ws) this.#receive(event.data);
     };
     ws.onclose = () => {
-      if (ws === this.ws) this.ended(this.serverDisconnect?.reason ?? "closed");
+      if (ws === this.#ws) this.#ended(this.#serverDisconnect?.reason ?? "closed");
     };
     ws.onerror = () => {
       // a close event follows
@@ -217,18 +217,18 @@ export class Client extends Emitter<ClientEvents> {
   }
 
   /** Something arrived: the connection is alive for another few ping intervals. */
-  private alive(): void {
-    clearTimeout(this.staleTimer as number);
-    const interval = this.options.pingInterval ?? 3000;
-    const timer = setTimeout(() => this.stale(), interval * ((this.options.missedPings ?? 2) + 1));
+  #alive(): void {
+    clearTimeout(this.#staleTimer as number);
+    const interval = this.#options.pingInterval ?? 3000;
+    const timer = setTimeout(() => this.#stale(), interval * ((this.#options.missedPings ?? 2) + 1));
     (timer as { unref?: () => void }).unref?.();
-    this.staleTimer = timer;
+    this.#staleTimer = timer;
   }
 
-  private stale(): void {
-    const ws = this.ws;
+  #stale(): void {
+    const ws = this.#ws;
     if (!ws) return;
-    this.ended("stale");
+    this.#ended("stale");
     try {
       ws.close();
     } catch {
@@ -236,40 +236,40 @@ export class Client extends Emitter<ClientEvents> {
     }
   }
 
-  private ended(reason: string): void {
-    const ws = this.ws;
+  #ended(reason: string): void {
+    const ws = this.#ws;
     if (ws) ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
-    const wasOpen = this.opened;
-    const server = this.serverDisconnect;
-    this.ws = undefined;
-    this.opened = this.welcomed = false;
-    clearTimeout(this.staleTimer as number);
-    for (const sub of [...this.subs.values()]) sub.disconnected();
+    const wasOpen = this.#opened;
+    const server = this.#serverDisconnect;
+    this.#ws = undefined;
+    this.#opened = this.#welcomed = false;
+    clearTimeout(this.#staleTimer as number);
+    for (const sub of [...this.#subs.values()]) sub.disconnected();
 
-    let willReconnect = !this.stopped && this.options.reconnect !== false;
+    let willReconnect = !this.#stopped && this.#options.reconnect !== false;
     if (server && !server.reconnect) {
       // An expired token is worth another attempt when the client can get a new one.
-      willReconnect &&= server.reason === "token_expired" && typeof this.options.token === "function";
+      willReconnect &&= server.reason === "token_expired" && typeof this.#options.token === "function";
     }
-    if (willReconnect) this.scheduleReconnect();
+    if (willReconnect) this.#scheduleReconnect();
     else {
-      this.stopped = true;
-      this.current = "closed";
+      this.#stopped = true;
+      this.#current = "closed";
     }
     if (wasOpen || !willReconnect) this.emit("disconnect", { reason, willReconnect });
   }
 
-  private scheduleReconnect(): void {
-    this.current = "connecting";
-    const { minDelay = 500, maxDelay = 10_000 } = this.options.reconnect || {};
-    const base = Math.min(maxDelay, minDelay * 2 ** this.attempts++);
+  #scheduleReconnect(): void {
+    this.#current = "connecting";
+    const { minDelay = 500, maxDelay = 10_000 } = this.#options.reconnect || {};
+    const base = Math.min(maxDelay, minDelay * 2 ** this.#attempts++);
     const delay = Math.round(base * (0.5 + Math.random() / 2));
-    this.reconnectTimer = setTimeout(() => this.open(), delay);
+    this.#reconnectTimer = setTimeout(() => this.#open(), delay);
   }
 
   // --- frames ---
 
-  private receive(raw: unknown): void {
+  #receive(raw: unknown): void {
     let frame: Frame;
     try {
       frame = JSON.parse(String(raw));
@@ -277,62 +277,62 @@ export class Client extends Emitter<ClientEvents> {
       return;
     }
     if (!frame || typeof frame !== "object") return;
-    this.alive();
+    this.#alive();
     switch (frame.type) {
       case "welcome":
-        return this.welcome(frame);
+        return this.#welcome(frame);
       case "ping":
-        this.pinged(frame.message);
-        this.ws?.send('{"command":"pong"}');
+        this.#pinged(frame.message);
+        this.#ws?.send('{"command":"pong"}');
         return;
       case "disconnect":
-        this.serverDisconnect = { reason: String(frame.reason ?? ""), reconnect: frame.reconnect === true };
+        this.#serverDisconnect = { reason: String(frame.reason ?? ""), reconnect: frame.reconnect === true };
         return;
       default:
-        if (typeof frame.identifier === "string") this.subs.get(frame.identifier)?.handle(frame);
+        if (typeof frame.identifier === "string") this.#subs.get(frame.identifier)?.handle(frame);
     }
   }
 
-  private welcome(frame: Frame): void {
-    this.welcomed = true;
-    this.attempts = 0;
-    this.sid = typeof frame.sid === "string" && frame.sid ? frame.sid : undefined;
-    this.wasRestored = frame.restored === true;
-    this.current = "connected";
-    const reconnected = this.everConnected;
-    this.everConnected = true;
+  #welcome(frame: Frame): void {
+    this.#welcomed = true;
+    this.#attempts = 0;
+    this.#sid = typeof frame.sid === "string" && frame.sid ? frame.sid : undefined;
+    this.#wasRestored = frame.restored === true;
+    this.#current = "connected";
+    const reconnected = this.#everConnected;
+    this.#everConnected = true;
 
     const restored = new Set<string>();
-    if (this.wasRestored && Array.isArray(frame.restored_ids)) {
+    if (this.#wasRestored && Array.isArray(frame.restored_ids)) {
       for (const id of frame.restored_ids) {
         if (typeof id !== "string") continue;
-        const sub = this.subs.get(id);
+        const sub = this.#subs.get(id);
         if (sub) {
           restored.add(id);
           sub.resume(true);
         } else {
-          this.send({ command: "unsubscribe", identifier: id });
+          this.#send({ command: "unsubscribe", identifier: id });
         }
       }
     }
-    for (const sub of [...this.subs.values()]) {
+    for (const sub of [...this.#subs.values()]) {
       if (!restored.has(sub.identifier)) sub.resume(false);
     }
-    this.emit("connect", { restored: this.wasRestored, reconnected });
+    this.emit("connect", { restored: this.#wasRestored, reconnected });
   }
 
-  private pinged(message: unknown): void {
+  #pinged(message: unknown): void {
     if (typeof message !== "number") return;
     const ms = message > 1e11 ? message : message * 1000; // seconds unless the URL asked for ms
-    this.clockOffset = ms - Date.now();
+    this.#clockOffset = ms - Date.now();
     const seconds = Math.floor(ms / 1000);
-    for (const sub of this.subs.values()) sub.synced(seconds);
+    for (const sub of this.#subs.values()) sub.synced(seconds);
   }
 
-  private send(frame: object): boolean {
-    if (!this.ws || !this.welcomed) return false;
+  #send(frame: object): boolean {
+    if (!this.#ws || !this.#welcomed) return false;
     try {
-      this.ws.send(JSON.stringify(frame));
+      this.#ws.send(JSON.stringify(frame));
       return true;
     } catch {
       return false;
