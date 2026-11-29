@@ -21,7 +21,12 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./cabby-web.min.js": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/cabby-web.min.js"
+    },
+    "./package.json": "./package.json"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -36,8 +41,10 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/unit/*.test.ts",
+    "pretest:integration": "npm run build",
     "test:integration": "node --test --test-concurrency=1 test/integration/*.test.ts",
     "size": "node scripts/size.mjs",
     "smoke": "node scripts/smoke.mjs",
