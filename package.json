@@ -35,12 +35,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/unit/*.test.ts",
     "test:integration": "node --test --test-concurrency=1 test/integration/*.test.ts",
     "size": "node scripts/size.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "check": "npm run typecheck && npm test && npm run build && npm run size"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
