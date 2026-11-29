@@ -34,6 +34,8 @@ export interface ClientOptions {
   pingInterval?: number;
   /** How many pings may go missing before the connection counts as dead (default 2). */
   missedPings?: number;
+  /** How long a subscription waits for the answer to a history request, in ms (default 5000). */
+  historyTimeout?: number;
   /** Connect right away (default true); otherwise call connect(). */
   autoConnect?: boolean;
 }
@@ -96,6 +98,7 @@ export class Client extends Emitter<ClientEvents> {
         if (this.#subs.get(sub.identifier) === sub) this.#subs.delete(sub.identifier);
       },
       serverNow: () => Math.floor((Date.now() + this.#clockOffset) / 1000),
+      historyTimeout: options.historyTimeout ?? 5000,
     };
     if (options.autoConnect !== false) this.connect();
   }
@@ -131,7 +134,9 @@ export class Client extends Emitter<ClientEvents> {
 
   /** A channel of the application, with its params. The same identifier gives the same subscription. */
   channel(name: string, params: Record<string, unknown> = {}): Subscription {
-    const identifier = JSON.stringify({ channel: name, ...params });
+    const rest: Record<string, unknown> = { ...params };
+    delete rest.channel; // the name always wins, and stays the first key
+    const identifier = JSON.stringify({ channel: name, ...rest });
     const existing = this.#subs.get(identifier);
     if (existing) return existing;
     const sub = new Subscription(identifier, this.#link);

@@ -44,6 +44,8 @@ export interface Link {
   forget(subscription: Subscription): void;
   /** The server's clock in unix seconds, as estimated from its pings. */
   serverNow(): number;
+  /** How long to wait for the answer to a history request, in ms. */
+  historyTimeout: number;
 }
 
 type Position = { epoch: string; offset: number };
@@ -86,6 +88,9 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   #syncedAt: number | undefined;
   /** Messages held while a history request is answered; undefined when none is. */
   #held: Held[] | undefined;
+  #historyTimer: unknown;
+  /** A history request went unanswered: the baseline stays put until one is answered. */
+  #unanswered = false;
   #joined: { id: string; info: unknown } | undefined;
   #joinSent = false;
   #waiters: Waiter[] = [];
@@ -132,7 +137,7 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     this.#current = "closed";
     this.#link.forget(this);
     if (!wasRejected) this.#link.send({ command: "unsubscribe", identifier: this.identifier });
-    this.#held = undefined;
+    this.#unhold();
     this.#settle(this.#endError());
     this.#failInfo("unsubscribed");
   }
@@ -176,7 +181,7 @@ export class Subscription extends Emitter<SubscriptionEvents> {
       return;
     }
     const missed = this.#syncedAt !== undefined;
-    if (missed) this.#held = [];
+    if (missed) this.#hold();
     this.#confirmed(true);
     if (missed) this.#link.send({ command: "history", identifier: this.identifier, history: this.#historyRequest() });
     if (this.#joined) this.#link.send(this.#joinFrame());
@@ -186,13 +191,13 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   disconnected(): void {
     if (this.#current === "subscribed") this.#current = "pending";
     this.#joinSent = false;
-    this.#release();
+    this.#release(true);
     this.#failInfo("disconnected");
   }
 
   /** @internal A ping from the server: everything up to its time has arrived. */
   synced(serverSeconds: number): void {
-    if (this.#current === "subscribed" && !this.#held) this.#syncedAt = serverSeconds;
+    if (this.#current === "subscribed" && !this.#held && !this.#unanswered) this.#syncedAt = serverSeconds;
   }
 
   /** @internal */
@@ -206,16 +211,17 @@ export class Subscription extends Emitter<SubscriptionEvents> {
         return;
       case "reject_subscription":
         this.#current = "rejected";
-        this.#held = undefined;
+        this.#unhold();
         this.#link.forget(this);
         this.#settle(this.#endError());
         this.emit("reject");
         return;
       case "confirm_history":
       case "reject_history":
-        if (!this.#held) return;
-        this.#release();
+        if (!this.#held) return; // none asked, or the wait for this answer is over
+        this.#release(true);
         this.#syncedAt = this.#link.serverNow();
+        this.#unanswered = false;
         this.emit("history", { ok: frame.type === "confirm_history" });
         return;
       case "presence":
@@ -250,19 +256,32 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     this.emit("message", data, meta);
   }
 
-  /** Delivers the held messages, each stream's in offset order, in the places they arrived in. */
-  #release(): void {
-    const held = this.#held;
+  #hold(): void {
+    this.#unhold();
+    this.#held = [];
+    this.#historyTimer = setTimeout(() => {
+      // No answer: deliver what arrived, as it arrived, and ask again from the same point next time.
+      this.#release(false);
+      this.#unanswered = true;
+      this.emit("history", { ok: false });
+    }, this.#link.historyTimeout);
+  }
+
+  /** Forgets the held messages and the wait for the history answer. */
+  #unhold(): void {
+    clearTimeout(this.#historyTimer as number);
     this.#held = undefined;
+  }
+
+  /**
+   * Delivers the held messages. `sorted`: each stream's in offset order, in the places they
+   * arrived in (a complete history answer); otherwise in arrival order.
+   */
+  #release(sorted: boolean): void {
+    const held = this.#held;
+    this.#unhold();
     if (!held) return;
-    const slots = new Map<string, number[]>();
-    held.forEach(({ meta }, i) => {
-      if (meta.stream !== undefined) slots.set(meta.stream, [...(slots.get(meta.stream) ?? []), i]);
-    });
-    for (const indexes of slots.values()) {
-      const sorted = indexes.map((i) => held[i]!).sort((a, b) => (a.meta.offset ?? 0) - (b.meta.offset ?? 0));
-      indexes.forEach((slot, k) => (held[slot] = sorted[k]!));
-    }
+    if (sorted) sortByStream(held);
     for (const { data, meta } of held) this.#deliver(data, meta);
   }
 
@@ -289,7 +308,7 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     const frame: Frame = { command: "subscribe", identifier: this.identifier };
     if (this.#syncedAt !== undefined) {
       frame.history = this.#historyRequest();
-      this.#held = [];
+      this.#hold();
     }
     if (this.#joined) {
       frame.presence = { id: this.#joined.id, info: this.#joined.info };
@@ -339,4 +358,16 @@ export class Subscription extends Emitter<SubscriptionEvents> {
 function metaOf(frame: Frame): MessageMeta {
   if (typeof frame.stream_id !== "string" || !frame.stream_id) return {};
   return { stream: frame.stream_id, epoch: String(frame.epoch ?? ""), offset: Number(frame.offset ?? 0) };
+}
+
+/** Puts each stream's messages in offset order, in the places that stream's messages arrived in. */
+function sortByStream(held: Held[]): void {
+  const slots = new Map<string, number[]>();
+  held.forEach(({ meta }, i) => {
+    if (meta.stream !== undefined) slots.set(meta.stream, [...(slots.get(meta.stream) ?? []), i]);
+  });
+  for (const indexes of slots.values()) {
+    const sorted = indexes.map((i) => held[i]!).sort((a, b) => (a.meta.offset ?? 0) - (b.meta.offset ?? 0));
+    indexes.forEach((slot, k) => (held[slot] = sorted[k]!));
+  }
 }
