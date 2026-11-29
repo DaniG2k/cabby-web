@@ -1,4 +1,4 @@
-import { test, beforeEach } from "node:test";
+import { test, beforeEach, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
 import { createClient, type ConnectEvent } from "../../src/index.ts";
@@ -11,9 +11,7 @@ const LOBBY = '{"channel":"$pubsub","stream_name":"lobby"}';
 const q = (s: string) => JSON.stringify(s);
 const T0 = 1_700_000_000_000; // the mocked clock, in ms
 
-type Ctx = { mock: { timers: { enable(o: object): void; tick(ms: number): void }; method: Function } };
-
-function setup(t: Ctx) {
+function setup(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
   t.mock.method(Math, "random", () => 0.5);
   const client = createClient("ws://cable.test/cable?room=1", {
@@ -40,7 +38,7 @@ test("a reconnect presents the previous session id as the sid query parameter", 
 });
 
 test("a restored session keeps its subscriptions and asks only for the missed messages", (t) => {
-  const { client, socket, reconnect, connects } = setup(t);
+  const { client, socket, connects } = setup(t);
   const room = client.stream("room");
   const lobby = client.stream("lobby");
   const subscribed: unknown[] = [];

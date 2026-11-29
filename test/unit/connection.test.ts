@@ -37,7 +37,9 @@ test("does not connect before connect() when autoConnect is false", () => {
 });
 
 test("resolves a relative URL against the page location", (t) => {
-  t.mock.property(globalThis, "location" as never, { href: "https://app.test/rooms/1" } as never);
+  const g = globalThis as { location?: { href: string } };
+  g.location = { href: "https://app.test/rooms/1" };
+  t.after(() => delete g.location);
   createClient("/cable", { WebSocket: FakeSocket });
   assert.equal(FakeSocket.last.url, "wss://app.test/cable");
 });
