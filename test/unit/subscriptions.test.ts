@@ -227,3 +227,9 @@ test("a disconnect puts subscriptions back to pending", () => {
   assert.equal(room.whisper("x"), false);
   void client;
 });
+
+test("the channel name wins over a channel key in the params and stays the first key", () => {
+  const { client } = connected();
+  const chat = client.channel("ChatChannel", { channel: "Other", room: 1 });
+  assert.equal(chat.identifier, '{"channel":"ChatChannel","room":1}');
+});
