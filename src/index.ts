@@ -9,8 +9,9 @@ export type {
   WebSocketConstructor,
   WebSocketLike,
 } from "./client.ts";
-export { Presence, Subscription } from "./subscription.ts";
 export type {
+  Presence,
+  Subscription,
   HistoryEvent,
   MessageMeta,
   PresenceEvent,
