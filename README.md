@@ -6,9 +6,37 @@ disconnect; signed streams, whispers and presence work out of the box.
 
 ## Install
 
+The package is not on the npm registry, so `npm install @cabby/web` will not find it. Install it
+from GitHub, or from the file attached to a release; either way it is imported as `@cabby/web`.
+
 ```sh
-npm install @cabby/web
+npm install github:DaniG2k/cabby-web#v0.1.0
+npm install https://github.com/DaniG2k/cabby-web/releases/download/v0.1.0/cabby-web-0.1.0.tgz
 ```
+
+Installing from GitHub builds the package on your machine (npm fetches its build tools for that
+step only); the release file is already built. Rails apps on
+[cabby-rails](https://github.com/DaniG2k/cabby-rails) with import maps get the client from the
+gem and need neither.
+
+### Without a bundler
+
+Each release also carries `cabby-web.min.js`, the whole client in one ES module (`dist/` after a
+build). Serve it from your site and import it, directly or through an import map:
+
+```html
+<script type="importmap">
+  { "imports": { "@cabby/web": "/js/cabby-web.min.js" } }
+</script>
+<script type="module">
+  import { createClient } from "@cabby/web";
+  const room = createClient("/cable").stream("room-1");
+  room.on("message", (data) => console.log(data));
+</script>
+```
+
+Copy the file to your own site rather than linking the release: GitHub serves release files as
+downloads, not as JavaScript.
 
 ## Quick start
 
@@ -126,6 +154,9 @@ npm test                                        # unit tests, scripted socket
 CABBY_BIN=/path/to/cabby npm run test:integration
 npm run build && npm run size && npm run smoke
 ```
+
+`npm run build` writes `dist/`: the ES modules with their type declarations, and
+`dist/cabby-web.min.js`. Releases are described in [RELEASING.md](RELEASING.md).
 
 The integration tests start the `cabby` binary that `CABBY_BIN` names, or the one on the `PATH`,
 and are skipped without one. The tests run the TypeScript sources directly through Node's type
