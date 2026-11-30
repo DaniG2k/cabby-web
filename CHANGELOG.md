@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-11-30)
+
+A message that arrives late is no longer dropped, and an expired token can be refreshed.
 
 - Fixed: a message that arrives after a later one of its stream is delivered. Two broadcasts
   published at the same moment can reach a client out of offset order, and 0.1.0 dropped the
