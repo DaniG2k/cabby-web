@@ -207,6 +207,87 @@ test("an expired fixed token stops the client", (t) => {
   assert.deepEqual(events, [{ reason: "token_expired", willReconnect: false }]);
 });
 
+const FAST = { minDelay: 100, maxDelay: 1000 };
+
+const expire = (socket: FakeSocket) => {
+  socket.receive({ type: "disconnect", reason: "token_expired", reconnect: false });
+  socket.drop(1000);
+};
+
+const tokenOf = (socket: FakeSocket) => socket.protocols.find((p) => p.startsWith("cabby-token."))?.slice(12);
+
+test("refreshToken gives the token after token_expired, and the client keeps it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  let calls = 0;
+  const c = client({ token: "old", refreshToken: async () => `new${++calls}`, reconnect: FAST });
+  const events = disconnects(c);
+  FakeSocket.last.welcome();
+  assert.equal(calls, 0, "not asked for the first connection");
+
+  expire(FakeSocket.last);
+  assert.deepEqual(events, [{ reason: "token_expired", willReconnect: true }]);
+  t.mock.timers.tick(75);
+  await flush();
+  assert.equal(calls, 1);
+  assert.equal(FakeSocket.instances.length, 2);
+  assert.equal(tokenOf(FakeSocket.last), "new1");
+
+  FakeSocket.last.welcome();
+  FakeSocket.last.drop();
+  t.mock.timers.tick(75);
+  await flush();
+  assert.equal(calls, 1, "a dropped connection is not an expired token");
+  assert.equal(tokenOf(FakeSocket.last), "new1");
+});
+
+test("refreshToken wins over a token function after token_expired", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  client({ token: () => "from-the-function", refreshToken: () => "refreshed", reconnect: FAST });
+  FakeSocket.last.welcome();
+  expire(FakeSocket.last);
+  t.mock.timers.tick(75);
+  await flush();
+  assert.equal(tokenOf(FakeSocket.last), "refreshed");
+});
+
+test("a failing refreshToken is asked again after the backoff", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  let calls = 0;
+  const c = client({
+    token: "old",
+    reconnect: FAST,
+    refreshToken: async () => {
+      if (++calls === 1) throw new Error("offline");
+      return "fresh";
+    },
+  });
+  FakeSocket.last.welcome();
+  expire(FakeSocket.last);
+  t.mock.timers.tick(75);
+  await flush();
+  await flush();
+  assert.equal(FakeSocket.instances.length, 1);
+  assert.equal(c.state, "connecting");
+  t.mock.timers.tick(150);
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(tokenOf(FakeSocket.last), "fresh");
+});
+
+test("a refreshToken with no token connects without one", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  client({ token: "old", refreshToken: async () => undefined, reconnect: FAST });
+  FakeSocket.last.welcome();
+  expire(FakeSocket.last);
+  t.mock.timers.tick(75);
+  await flush();
+  assert.deepEqual(FakeSocket.last.protocols, ["actioncable-v1-ext-json"]);
+});
+
 test("a failing token function counts as a failed attempt", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
