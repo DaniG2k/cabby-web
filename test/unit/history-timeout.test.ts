@@ -1,22 +1,20 @@
-import { test, beforeEach, type TestContext } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
-import { createClient, type ClientOptions, type HistoryEvent } from "../../src/index.ts";
+import type { ClientOptions, HistoryEvent } from "../../src/index.ts";
 import { FakeSocket } from "./fake-socket.ts";
+import { testClient, useMockedTime } from "./timers.ts";
 
-beforeEach(() => FakeSocket.reset());
+useMockedTime();
 
 const ROOM = '{"channel":"$pubsub","stream_name":"room"}';
 const q = (s: string) => JSON.stringify(s);
-const T0 = 1_700_000_000_000;
 
 // A client subscribed to "room" (confirmed at T0) that has just reconnected and
 // sent a history request the server does not answer.
 function waitingForHistory(t: TestContext, options: ClientOptions = {}, restored = true) {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
   t.mock.method(Math, "random", () => 0.5);
-  const client = createClient("ws://cable.test/cable", {
-    WebSocket: FakeSocket,
+  const client = testClient({
     reconnect: { minDelay: 100, maxDelay: 1000 },
     pingInterval: 60_000,
     ...options,

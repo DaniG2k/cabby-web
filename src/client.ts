@@ -1,3 +1,4 @@
+import { backoff } from "./backoff.ts";
 import { Emitter } from "./emitter.ts";
 import { Subscription, type Link, type SubscriptionOptions } from "./subscription.ts";
 
@@ -286,9 +287,7 @@ export class Client extends Emitter<ClientEvents> {
   #scheduleReconnect(): void {
     this.#current = "connecting";
     const { minDelay = 500, maxDelay = 10_000 } = this.#options.reconnect || {};
-    const base = Math.min(maxDelay, minDelay * 2 ** this.#attempts++);
-    const delay = Math.round(base * (0.5 + Math.random() / 2));
-    this.#reconnectTimer = setTimeout(() => this.#open(), delay);
+    this.#reconnectTimer = setTimeout(() => this.#open(), backoff(this.#attempts++, minDelay, maxDelay));
   }
 
   // --- frames ---

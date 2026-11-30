@@ -1,23 +1,19 @@
-import { test, beforeEach, type TestContext } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
-import { createClient, type ConnectEvent } from "../../src/index.ts";
+import type { ConnectEvent } from "../../src/index.ts";
 import { FakeSocket } from "./fake-socket.ts";
+import { testClient, useMockedTime } from "./timers.ts";
 
-beforeEach(() => FakeSocket.reset());
+useMockedTime();
 
 const ROOM = '{"channel":"$pubsub","stream_name":"room"}';
 const LOBBY = '{"channel":"$pubsub","stream_name":"lobby"}';
 const q = (s: string) => JSON.stringify(s);
-const T0 = 1_700_000_000_000; // the mocked clock, in ms
 
 function setup(t: TestContext) {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
   t.mock.method(Math, "random", () => 0.5);
-  const client = createClient("ws://cable.test/cable?room=1", {
-    WebSocket: FakeSocket,
-    reconnect: { minDelay: 100, maxDelay: 1000 },
-  });
+  const client = testClient({ reconnect: { minDelay: 100, maxDelay: 1000 } }, "ws://cable.test/cable?room=1");
   const connects: ConnectEvent[] = [];
   client.on("connect", (e) => connects.push(e));
   FakeSocket.last.welcome("sid-1");

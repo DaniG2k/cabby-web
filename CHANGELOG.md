@@ -5,6 +5,16 @@
 - The session header (`sessionHeader` of `startTurboStreams`, `X-Socket-ID` by default) is added
   only to requests to the page's own origin: a `<turbo-frame src>` or a visit to another origin
   goes without it. A request whose URL Turbo does not give goes without it too.
+- A subscription the server has not answered is requested again, with increasing delays: when
+  the application fails to handle a `subscribe`, the server sends neither a confirmation nor a
+  rejection, and the subscription stayed pending on a healthy connection. The subscribe is sent
+  again after a random 50 to 100 % of 2 s, 4 s, 8 s and so on, up to 30 s, until it is confirmed
+  or rejected, the subscription is closed or the connection ends; a new connection starts again
+  from the first wait. Each send carries the same history request and the current presence; a
+  presence joined after the first send is joined again after the confirmation. A second
+  confirmation of the same subscription changes nothing (no second `subscribe` event or `join`).
+  The wait for the answer to a history request sent with the subscribe (`historyTimeout`) starts
+  at the confirmation, so an unanswered subscribe reports no `history` event.
 
 ## 0.4.0 (2026-11-30)
 

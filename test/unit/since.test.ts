@@ -1,22 +1,21 @@
-import { test, beforeEach, type TestContext } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
-import { createClient, type HistoryEvent } from "../../src/index.ts";
+import type { HistoryEvent } from "../../src/index.ts";
 import { FakeSocket } from "./fake-socket.ts";
+import { testClient, useMockedTime } from "./timers.ts";
 
-beforeEach(() => FakeSocket.reset());
+useMockedTime();
 
 const ROOM = '{"channel":"$pubsub","stream_name":"room"}';
 const q = (s: string) => JSON.stringify(s);
-const T0 = 1_700_000_000_000; // the mocked clock, in ms
 const SINCE = 1_699_999_990; // the page was rendered 10 s before T0
 
 const m = (offset: number) => ({ identifier: ROOM, message: `m${offset}`, stream_id: "room", epoch: "e1", offset });
 
 function setup(t: TestContext) {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
   t.mock.method(Math, "random", () => 0.5);
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket, reconnect: { minDelay: 100 } });
+  const client = testClient({ reconnect: { minDelay: 100 } });
   FakeSocket.last.welcome("sid-1");
   const reconnect = (welcome: object = {}) => {
     FakeSocket.last.drop();
@@ -67,9 +66,8 @@ test("each kind of subscription takes since, and it is not part of the identifie
   );
 });
 
-test("a subscription made before the welcome sends its since with the first subscribe", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket });
+test("a subscription made before the welcome sends its since with the first subscribe", () => {
+  const client = testClient();
   client.stream("room", { since: SINCE });
   FakeSocket.last.welcome();
   assert.deepEqual(FakeSocket.last.takeSent(), [

@@ -1,12 +1,12 @@
-import { test, beforeEach, type TestContext } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
-import { createClient } from "../../src/index.ts";
 import { startTurboStreams, type TurboStreamsOptions } from "../../src/turbo.ts";
 import { FakeSocket } from "./fake-socket.ts";
 import { FakeElement, PAGE_URL, installPage } from "./fake-dom.ts";
+import { testClient, useMockedTime } from "./timers.ts";
 
-beforeEach(() => FakeSocket.reset());
+useMockedTime();
 
 const id = (signedName: string, params: object = {}) =>
   JSON.stringify({ channel: "Turbo::StreamsChannel", signed_stream_name: signedName, ...params });
@@ -18,10 +18,9 @@ const message = (identifier: string, data: unknown) => FakeSocket.last.receive({
 
 // A page with Turbo Streams on a connected client; Turbo itself is loaded afterwards, as in an app.
 function started(t: TestContext, options?: TurboStreamsOptions) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   const page = installPage();
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket, reconnect: { minDelay: 100 } });
+  const client = testClient({ reconnect: { minDelay: 100 } });
   startTurboStreams(client, options);
   const turbo = page.loadTurbo();
   FakeSocket.last.welcome("sid-1");
@@ -37,7 +36,7 @@ test("an element subscribes with its channel, signed stream name and data-* para
 });
 
 test("each message is dispatched on the element as a MessageEvent, through Turbo", (t) => {
-  const { page, turbo } = started(t);
+  const { page, turbo } = started(t, { closeDelay: 0 }); // no close timer left when the test ends
   const el = page.add(page.source("room"));
   confirm(id("room"));
   message(id("room"), "<turbo-stream>1</turbo-stream>");
@@ -47,10 +46,9 @@ test("each message is dispatched on the element as a MessageEvent, through Turbo
   assert.ok(!turbo.sources.has(el), "a removed element is no longer one");
 });
 
-test("elements already in the page subscribe before Turbo is loaded, and get messages once it is", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("elements already in the page subscribe before Turbo is loaded, and get messages once it is", () => {
   const page = installPage();
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket });
+  const client = testClient();
   startTurboStreams(client);
   const el = page.add(page.source("room"));
   const turbo = page.loadTurbo();
@@ -62,9 +60,8 @@ test("elements already in the page subscribe before Turbo is loaded, and get mes
 });
 
 test("a message without Turbo loaded is reported in a clear error", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const page = installPage();
-  startTurboStreams(createClient("ws://cable.test/cable", { WebSocket: FakeSocket }));
+  startTurboStreams(testClient());
   page.add(page.source("room"));
   FakeSocket.last.welcome();
   confirm(id("room"));
@@ -171,9 +168,10 @@ test("closeDelay sets the wait; 0 or false closes at once", (t) => {
     [false, 0],
   ] as const) {
     FakeSocket.reset();
-    t.mock.timers.reset();
     const { page } = started(t, { closeDelay });
-    page.remove(page.add(page.source("room")));
+    const el = page.add(page.source("room"));
+    confirm(id("room"));
+    page.remove(el);
     assert.deepEqual(sent().slice(1), wait ? [] : [unsubscribe(id("room"))], `closeDelay: ${closeDelay}`);
     if (!wait) continue;
     t.mock.timers.tick(wait - 1);
@@ -212,6 +210,7 @@ test("elements in a Turbo preview do not subscribe, and a subscription waits for
 test("a subscription the next page does not have closes once the preview has ended", (t) => {
   const { page } = started(t);
   const old = page.add(page.source("room"));
+  confirm(id("room"));
   sent();
   page.preview(true);
   page.remove(old);
@@ -267,10 +266,9 @@ test("Turbo's requests carry the session id as X-Socket-ID, read at each request
   assert.deepEqual(page.turboRequest(), { "X-Socket-ID": "sid-2" });
 });
 
-test("no session id header while the client has no session id", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("no session id header while the client has no session id", () => {
   const page = installPage();
-  startTurboStreams(createClient("ws://cable.test/cable", { WebSocket: FakeSocket }));
+  startTurboStreams(testClient());
   assert.deepEqual(page.turboRequest(), {});
 });
 
@@ -303,7 +301,6 @@ test("sessionHeader names another header, or false sends none", (t) => {
   const { page } = started(t, { sessionHeader: "X-Cable-Session" });
   assert.deepEqual(page.turboRequest(), { "X-Cable-Session": "sid-1" });
   FakeSocket.reset();
-  t.mock.timers.reset();
   const off = started(t, { sessionHeader: false });
   assert.deepEqual(off.page.turboRequest(), {});
 });
@@ -311,7 +308,7 @@ test("sessionHeader names another header, or false sends none", (t) => {
 test("set up after turbo-rails defined the element: a clear error", () => {
   installPage();
   customElements.define("turbo-cable-stream-source", class extends FakeElement {} as any);
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket, autoConnect: false });
+  const client = testClient({ autoConnect: false });
   assert.throws(
     () => startTurboStreams(client),
     (error: Error) =>
@@ -327,7 +324,7 @@ test("set up twice: harmless with the same client, an error with another", (t) =
   assert.deepEqual(page.turboRequest(), { "X-Socket-ID": "sid-1" });
   page.add(page.source("room"));
   assert.deepEqual(sent(), [subscribe(id("room"))]);
-  const other = createClient("ws://cable.test/cable", { WebSocket: FakeSocket, autoConnect: false });
+  const other = testClient({ autoConnect: false });
   assert.throws(() => startTurboStreams(other), /Turbo Streams already run on another client/);
 });
 
@@ -433,6 +430,7 @@ test("a subscription replaced by a visit is not closed again by its timer", (t) 
   page.remove(old);
   sent();
   page.add(page.source("room", { since: SINCE + 5 }));
+  confirm(id("room"));
   sent();
   t.mock.timers.tick(1000);
   assert.deepEqual(sent(), [], "the timer of the subscription that was replaced does nothing");

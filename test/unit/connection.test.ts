@@ -1,15 +1,16 @@
-import { test, beforeEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createClient, type ClientOptions, type DisconnectEvent } from "../../src/index.ts";
+import type { ClientOptions, DisconnectEvent } from "../../src/index.ts";
 import { FakeSocket } from "./fake-socket.ts";
+import { testClient, useMockedTime } from "./timers.ts";
 
 const URL = "ws://cable.test/cable";
 
-beforeEach(() => FakeSocket.reset());
+useMockedTime();
 
-function client(options: ClientOptions = {}) {
-  return createClient(URL, { WebSocket: FakeSocket, ...options });
+function client(options: ClientOptions = {}, url = URL) {
+  return testClient(options, url);
 }
 
 function disconnects(c: ReturnType<typeof client>): DisconnectEvent[] {
@@ -40,7 +41,7 @@ test("resolves a relative URL against the page location", (t) => {
   const g = globalThis as { location?: { href: string } };
   g.location = { href: "https://app.test/rooms/1" };
   t.after(() => delete g.location);
-  createClient("/cable", { WebSocket: FakeSocket });
+  client({}, "/cable");
   assert.equal(FakeSocket.last.url, "wss://app.test/cable");
 });
 
@@ -85,7 +86,6 @@ test("ignores frames that are not JSON objects", () => {
 });
 
 test("reconnects with backoff and jitter, and resets the backoff after a welcome", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.mock.method(Math, "random", () => 0.5);
   const c = client({ reconnect: { minDelay: 1000, maxDelay: 5000 } });
   const events = disconnects(c);
@@ -115,7 +115,6 @@ test("reconnects with backoff and jitter, and resets the backoff after a welcome
 });
 
 test("jitter spreads the delay between half and all of the backoff", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0);
   client({ reconnect: { minDelay: 1000, maxDelay: 5000 } });
   FakeSocket.last.welcome();
@@ -127,7 +126,6 @@ test("jitter spreads the delay between half and all of the backoff", (t) => {
 });
 
 test("does not reconnect when reconnect is false", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client({ reconnect: false });
   const events = disconnects(c);
   FakeSocket.last.welcome();
@@ -139,7 +137,6 @@ test("does not reconnect when reconnect is false", (t) => {
 });
 
 test("a server disconnect with reconnect false stops the client", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client();
   const events = disconnects(c);
   FakeSocket.last.welcome();
@@ -152,7 +149,6 @@ test("a server disconnect with reconnect false stops the client", (t) => {
 });
 
 test("a refused connection (unauthorized) before any welcome stops the client", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client({ token: "bad" });
   const events = disconnects(c);
   FakeSocket.last.open();
@@ -165,7 +161,6 @@ test("a refused connection (unauthorized) before any welcome stops the client", 
 });
 
 test("a server disconnect with reconnect true reconnects", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   const c = client({ reconnect: { minDelay: 100, maxDelay: 1000 } });
   const events = disconnects(c);
@@ -178,7 +173,6 @@ test("a server disconnect with reconnect true reconnects", (t) => {
 });
 
 test("an expired token is refreshed through the token function and the client reconnects", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   let n = 0;
   const c = client({ token: () => `t${++n}` });
@@ -196,7 +190,6 @@ test("an expired token is refreshed through the token function and the client re
 });
 
 test("an expired fixed token stops the client", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client({ token: "fixed" });
   const events = disconnects(c);
   FakeSocket.last.welcome();
@@ -217,7 +210,6 @@ const expire = (socket: FakeSocket) => {
 const tokenOf = (socket: FakeSocket) => socket.protocols.find((p) => p.startsWith("cabby-token."))?.slice(12);
 
 test("refreshToken gives the token after token_expired, and the client keeps it", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   let calls = 0;
   const c = client({ token: "old", refreshToken: async () => `new${++calls}`, reconnect: FAST });
@@ -242,7 +234,6 @@ test("refreshToken gives the token after token_expired, and the client keeps it"
 });
 
 test("refreshToken wins over a token function after token_expired", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   client({ token: () => "from-the-function", refreshToken: () => "refreshed", reconnect: FAST });
   FakeSocket.last.welcome();
@@ -253,7 +244,6 @@ test("refreshToken wins over a token function after token_expired", async (t) =>
 });
 
 test("a failing refreshToken is asked again after the backoff", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   let calls = 0;
   const c = client({
@@ -278,7 +268,6 @@ test("a failing refreshToken is asked again after the backoff", async (t) => {
 });
 
 test("a refreshToken with no token connects without one", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   client({ token: "old", refreshToken: async () => undefined, reconnect: FAST });
   FakeSocket.last.welcome();
@@ -289,7 +278,6 @@ test("a refreshToken with no token connects without one", async (t) => {
 });
 
 test("a failing token function counts as a failed attempt", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(Math, "random", () => 0.5);
   let n = 0;
   client({
@@ -309,7 +297,6 @@ test("a failing token function counts as a failed attempt", async (t) => {
 });
 
 test("a connection that misses pings is closed and reopened", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.mock.method(Math, "random", () => 0.5);
   const c = client({ pingInterval: 1000, missedPings: 2, reconnect: { minDelay: 100, maxDelay: 1000 } });
   const events = disconnects(c);
@@ -327,7 +314,6 @@ test("a connection that misses pings is closed and reopened", (t) => {
 });
 
 test("a socket that opens but never sends a welcome is treated as stale", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   client({ pingInterval: 1000, missedPings: 1 });
   const socket = FakeSocket.last;
   socket.open();
@@ -336,7 +322,6 @@ test("a socket that opens but never sends a welcome is treated as stale", (t) =>
 });
 
 test("close() stops the client and connect() starts it again", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client();
   const events = disconnects(c);
   const socket = FakeSocket.last;
@@ -352,7 +337,6 @@ test("close() stops the client and connect() starts it again", (t) => {
 });
 
 test("close() during a backoff wait cancels the reconnect", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client();
   FakeSocket.last.welcome();
   FakeSocket.last.drop();
@@ -362,8 +346,7 @@ test("close() during a backoff wait cancels the reconnect", (t) => {
   assert.equal(c.state, "closed");
 });
 
-test("events from a replaced socket are ignored", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("events from a replaced socket are ignored", () => {
   const c = client();
   const old = FakeSocket.last;
   old.welcome("s1");
@@ -375,7 +358,6 @@ test("events from a replaced socket are ignored", (t) => {
 });
 
 test("a listener that throws does not break the client", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = client();
   const seen: string[] = [];
   c.on("connect", () => {

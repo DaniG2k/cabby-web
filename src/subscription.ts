@@ -1,3 +1,4 @@
+import { backoff } from "./backoff.ts";
 import { Emitter } from "./emitter.ts";
 
 export type SubscriptionState = "pending" | "subscribed" | "rejected" | "closed";
@@ -73,6 +74,16 @@ type Gap = [first: number, last: number];
 const LATE_WINDOW = 128;
 /** How many gaps a stream keeps; past it the oldest is given up (its messages count as repeats). */
 const MAX_GAPS = 128;
+/**
+ * The first and longest waits, in ms, before a subscribe the server has not answered is sent
+ * again (each a random 50 to 100 % of it, see backoff). When the application fails to handle a
+ * subscribe, the server answers nothing; each send is a call to that application, which may be
+ * down, so the waits grow. A slow application does not answer either, and the server answers a
+ * subscribe sent again meanwhile with an error it logs ("already subscribed"), so the first wait
+ * is 1 to 2 s rather than the 500 ms of Rails' Action Cable client.
+ */
+const RESUBSCRIBE_MIN = 2000;
+const RESUBSCRIBE_MAX = 30_000;
 type Held = { data: unknown; meta: MessageMeta };
 type Waiter = { resolve: () => void; reject: (error: Error) => void };
 type InfoRequest = { resolve: (info: PresenceInfo) => void; reject: (error: Error) => void; timer: unknown };
@@ -113,11 +124,16 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   /** Messages held while a history request is answered; undefined when none is. */
   #held: Held[] | undefined;
   #historyTimer: unknown;
+  /** Sends the subscribe again until the server answers it. */
+  #resubscribeTimer: unknown;
+  /** How many times the subscribe was sent on this connection. */
+  #sends = 0;
   /** The history request waiting for its answer; asked again as it is until one comes. */
   #asked: Frame | undefined;
   /** True until the request for the messages since the creation's `since` has an answer. */
   #initial: boolean;
   #joined: { id: string; info: unknown } | undefined;
+  /** True when every subscribe sent on this connection carried the presence: no join is needed. */
   #joinSent = false;
   #waiters: Waiter[] = [];
   #infoRequests: InfoRequest[] = [];
@@ -171,6 +187,7 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     if (this.#current === "closed") return;
     const wasRejected = this.#current === "rejected";
     this.#current = "closed";
+    this.#stopResubscribing();
     this.#link.forget(this);
     if (!wasRejected) this.#link.send({ command: "unsubscribe", identifier: this.identifier });
     this.#unhold();
@@ -213,7 +230,8 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   /** @internal Sends the subscription on a new connection, or picks up a restored one. */
   resume(restored: boolean): void {
     if (!restored) {
-      this.#link.send(this.#subscribeFrame());
+      this.#sends = 0;
+      this.#subscribe();
       return;
     }
     const missed = this.#syncedAt !== undefined;
@@ -226,6 +244,7 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   /** @internal */
   disconnected(): void {
     if (this.#current === "subscribed") this.#current = "pending";
+    this.#stopResubscribing();
     this.#joinSent = false;
     this.#release(true);
     this.#failInfo("disconnected");
@@ -241,12 +260,18 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     if (this.#current === "closed" || this.#current === "rejected") return;
     switch (frame.type) {
       case "confirm_subscription":
+        // A subscribe sent again can cross the answer to the one before it: once is enough.
+        if (this.#current === "subscribed") return;
+        this.#stopResubscribing();
+        // A history request went with the subscribe: its answer follows; hold what comes first.
+        if (this.#asked) this.#hold();
         this.#confirmed(false);
         if (this.#joined && !this.#joinSent) this.#link.send(this.#joinFrame());
         this.#joinSent = false;
         return;
       case "reject_subscription":
         this.#current = "rejected";
+        this.#stopResubscribing();
         this.#unhold();
         this.#link.forget(this);
         this.#settle(this.#endError());
@@ -273,6 +298,18 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   }
 
   // --- internals ---
+
+  /** Sends the subscribe, and sends it again after a growing wait until the server answers. */
+  #subscribe(): void {
+    this.#stopResubscribing();
+    this.#link.send(this.#subscribeFrame());
+    const wait = backoff(this.#sends++, RESUBSCRIBE_MIN, RESUBSCRIBE_MAX);
+    this.#resubscribeTimer = setTimeout(() => this.#subscribe(), wait);
+  }
+
+  #stopResubscribing(): void {
+    clearTimeout(this.#resubscribeTimer as number);
+  }
 
   #confirmed(restored: boolean): void {
     this.#current = "subscribed";
@@ -379,14 +416,10 @@ export class Subscription extends Emitter<SubscriptionEvents> {
 
   #subscribeFrame(): Frame {
     const frame: Frame = { command: "subscribe", identifier: this.identifier };
-    if (this.#syncedAt !== undefined) {
-      frame.history = this.#historyRequest();
-      this.#hold();
-    }
-    if (this.#joined) {
-      frame.presence = { id: this.#joined.id, info: this.#joined.info };
-      this.#joinSent = true;
-    }
+    if (this.#syncedAt !== undefined) frame.history = this.#historyRequest();
+    if (this.#joined) frame.presence = { id: this.#joined.id, info: this.#joined.info };
+    // The server may confirm any of the sends: the presence went with it only if it went with all.
+    this.#joinSent = !!this.#joined && (this.#sends === 0 || this.#joinSent);
     return frame;
   }
 

@@ -9,8 +9,10 @@ import { SKIP, nextSecond, startServer, waitFor, type Server } from "./server.ts
 type Call = { path: string; body: Record<string, any> };
 
 // A stand-in for an application behind Cabby's HTTP RPC: it accepts every connection,
-// confirms ChatChannel subscriptions (rejecting room 0) and echoes performed actions.
+// confirms ChatChannel subscriptions (rejecting room 0), echoes performed actions, and fails
+// the first subscribe to room "flaky" with a 503.
 function application(calls: Call[]): Promise<HttpServer> {
+  let failed = false;
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
@@ -30,6 +32,12 @@ function application(calls: Call[]): Promise<HttpServer> {
       } else if (path.endsWith("/command")) {
         const id = String(body.identifier);
         const params = JSON.parse(id);
+        if (body.command === "subscribe" && params.room === "flaky" && !failed) {
+          failed = true;
+          res.writeHead(503);
+          res.end();
+          return;
+        }
         if (body.command === "subscribe" && params.room === 0) {
           answer = { status: 2, transmissions: [JSON.stringify({ type: "reject_subscription", identifier: id })] };
         } else if (body.command === "subscribe") {
@@ -110,6 +118,15 @@ describe("channels of an application (HTTP RPC)", { skip: SKIP }, () => {
     assert.deepEqual(got, [{ text: "missed" }]);
     const subscribe = calls.find((call) => call.body.command === "subscribe" && call.body.identifier.includes('"room":8'));
     assert.equal(subscribe?.body.identifier, '{"channel":"ChatChannel","room":8}', "since is not a param");
+  });
+
+  test("a subscribe the application fails to handle is sent again, and confirmed", async () => {
+    const c = createClient(server.url);
+    clients.push(c);
+    const chat = c.channel("ChatChannel", { room: "flaky" });
+    await chat.ready(); // the server answers nothing to the first subscribe; the second is confirmed
+    const subscribes = calls.filter((call) => call.body.command === "subscribe" && call.body.identifier === chat.identifier);
+    assert.equal(subscribes.length, 2);
   });
 
   test("a subscription the application rejects is rejected", async () => {

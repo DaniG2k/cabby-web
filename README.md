@@ -76,7 +76,7 @@ resolves against the page.
 | `reconnect` | `{ minDelay: 500, maxDelay: 10000 }` | Retry delays in ms, doubling with jitter; `false` to stay disconnected |
 | `pingInterval` | `3000` | The server's `--ping_interval`, in ms |
 | `missedPings` | `2` | Pings that may go missing before the connection counts as dead and is replaced |
-| `historyTimeout` | `5000` | How long a subscription waits for the answer to a history request, in ms |
+| `historyTimeout` | `5000` | How long a subscription waits for the answer to a history request, in ms; for one sent with the subscribe, from the confirmation |
 | `WebSocket` | the global one | A WebSocket implementation, for runtimes without a global |
 | `autoConnect` | `true` | `false` waits for `connect()` |
 
@@ -93,7 +93,10 @@ Client:
 
 Subscription:
 
-- `ready()`: resolves when the server confirms, rejects when it refuses.
+- `ready()`: resolves when the server confirms, rejects when it refuses. A subscribe the server
+  leaves unanswered (the server sends nothing when the application fails to handle it) is sent
+  again until it is confirmed or refused, after waits that grow from 1–2 s to 15–30 s and start
+  over on each new connection.
 - `perform(action, data)`, `whisper(data)`: `false` when not subscribed (nothing is sent).
 - `presence.join(id, info)`, `presence.leave()`, `presence.info()`.
 - `unsubscribe()`; `state` (`pending`, `subscribed`, `rejected`, `closed`), `identifier`;

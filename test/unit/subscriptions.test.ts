@@ -1,13 +1,14 @@
-import { test, beforeEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createClient, type MessageMeta, type PresenceEvent } from "../../src/index.ts";
+import type { MessageMeta, PresenceEvent } from "../../src/index.ts";
 import { FakeSocket } from "./fake-socket.ts";
+import { testClient, useMockedTime } from "./timers.ts";
 
-beforeEach(() => FakeSocket.reset());
+useMockedTime();
 
 function connected() {
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket });
+  const client = testClient();
   const socket = FakeSocket.last;
   socket.welcome("sid-1");
   return { client, socket };
@@ -43,7 +44,7 @@ test("channel() puts the channel name first and then the params", () => {
 });
 
 test("a subscription made before the welcome is sent after it", () => {
-  const client = createClient("ws://cable.test/cable", { WebSocket: FakeSocket });
+  const client = testClient();
   const room = client.stream("room");
   const socket = FakeSocket.last;
   socket.open();
@@ -210,7 +211,6 @@ test("presence.info() rejects on a server error, a disconnect, a timeout or befo
   socket.receive({ type: "presence", identifier: ROOM, message: { type: "error", total: 0 } });
   await assert.rejects(failed, /presence error/);
 
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const slow = room.presence.info({ timeout: 1000 });
   t.mock.timers.tick(1000);
   await assert.rejects(slow, /timed out/);
