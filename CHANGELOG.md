@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The session header (`sessionHeader` of `startTurboStreams`, `X-Socket-ID` by default) is added
+  only to requests to the page's own origin: a `<turbo-frame src>` or a visit to another origin
+  goes without it. A request whose URL Turbo does not give goes without it too.
+
 ## 0.4.0 (2026-11-30)
 
 A server-rendered page gets the broadcasts made between its render and its subscribe, also

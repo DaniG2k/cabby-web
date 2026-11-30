@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createClient } from "../../src/index.ts";
 import { startTurboStreams, type TurboStreamsOptions } from "../../src/turbo.ts";
 import { FakeSocket } from "./fake-socket.ts";
-import { FakeElement, installPage } from "./fake-dom.ts";
+import { FakeElement, PAGE_URL, installPage } from "./fake-dom.ts";
 
 beforeEach(() => FakeSocket.reset());
 
@@ -272,6 +272,31 @@ test("no session id header while the client has no session id", (t) => {
   const page = installPage();
   startTurboStreams(createClient("ws://cable.test/cable", { WebSocket: FakeSocket }));
   assert.deepEqual(page.turboRequest(), {});
+});
+
+test("the session id goes only with requests to the page's own origin", (t) => {
+  const { page } = started(t);
+  const to = (url: URL | string) => page.turboRequest({}, { url });
+  const header = { "X-Socket-ID": "sid-1" };
+  assert.deepEqual(to(new URL("https://app.test/rooms/2/messages")), header, "the page's origin");
+  assert.deepEqual(to("https://app.test/rooms/2"), header, "the page's origin, as a string (Turbo 7.0)");
+  assert.deepEqual(to("/rooms/2/messages?page=2"), header, "a relative URL is the page's origin");
+  for (const other of [
+    "https://other.test/rooms/2",
+    "https://cdn.app.test/frame",
+    "http://app.test/rooms/2",
+    "https://app.test:8443/rooms/2",
+    "//other.test/rooms/2",
+  ]) {
+    assert.deepEqual(to(new URL(other, PAGE_URL)), {}, `not to ${other}`);
+    assert.deepEqual(to(other), {}, `not to ${other}, as a string`);
+  }
+});
+
+test("no session id header for a request whose URL is missing or cannot be read", (t) => {
+  const { page } = started(t);
+  assert.deepEqual(page.turboRequest({}, {}), {}, "no url in the event");
+  assert.deepEqual(page.turboRequest({}, { url: "http://[bad" }), {}, "a URL that does not parse");
 });
 
 test("sessionHeader names another header, or false sends none", (t) => {

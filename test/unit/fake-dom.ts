@@ -67,6 +67,9 @@ export class FakeTurbo {
 
 export type Page = ReturnType<typeof installPage>;
 
+/** Where the page was loaded from (location). */
+export const PAGE_URL = "https://app.test/rooms/1";
+
 /** Puts a fresh page in the globals: no element defined yet, and no Turbo until `loadTurbo()`. */
 export function installPage() {
   const registry = new Map<string, typeof FakeElement>();
@@ -74,6 +77,7 @@ export function installPage() {
   const document = Object.assign(new EventTarget(), { documentElement });
   g.HTMLElement = FakeElement;
   g.document = document;
+  g.location = new URL(PAGE_URL);
   g.customElements = {
     define(name: string, element: typeof FakeElement) {
       if (registry.has(name)) throw new Error(`the name "${name}" has already been used with this registry`);
@@ -119,9 +123,17 @@ export function installPage() {
     preview(on: boolean): void {
       documentElement.toggleAttribute("data-turbo-preview", on);
     },
-    /** Dispatches turbo:before-fetch-request as Turbo does, and returns the request's headers. */
-    turboRequest(headers: Record<string, string> = {}): Record<string, string> {
-      document.dispatchEvent(new CustomEvent("turbo:before-fetch-request", { detail: { fetchOptions: { headers } } }));
+    /**
+     * Dispatches turbo:before-fetch-request as Turbo does, and returns the request's headers.
+     * `request.url` is the request's URL (a URL since Turbo 7.1, a string in 7.0); by default one
+     * of this page's origin, and `{}` leaves it out.
+     */
+    turboRequest(
+      headers: Record<string, string> = {},
+      request: { url?: URL | string } = { url: new URL("/messages", PAGE_URL) },
+    ): Record<string, string> {
+      const detail = { fetchOptions: { headers }, ...request };
+      document.dispatchEvent(new CustomEvent("turbo:before-fetch-request", { detail }));
       return headers;
     },
   };

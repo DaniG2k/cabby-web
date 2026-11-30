@@ -8,7 +8,10 @@ export interface TurboStreamsOptions {
    * at once.
    */
   closeDelay?: number | false;
-  /** The header that carries client.sessionId on Turbo's requests (default "X-Socket-ID"); false sends none. */
+  /**
+   * The header that carries client.sessionId on Turbo's requests to the page's own origin
+   * (default "X-Socket-ID"); false sends none.
+   */
   sessionHeader?: string | false;
 }
 
@@ -18,15 +21,17 @@ interface StreamSources {
   disconnectStreamSource(source: EventTarget): void;
 }
 
-type BeforeFetchRequest = CustomEvent<{ fetchOptions: { headers: Record<string, string> } }>;
+/** The request's URL is a URL since Turbo 7.1, its href in Turbo 7.0. */
+type BeforeFetchRequest = CustomEvent<{ fetchOptions: { headers: Record<string, string> }; url?: URL | string }>;
 
 const TAG = "turbo-cable-stream-source";
 
 /**
  * Defines <turbo-cable-stream-source>, the element turbo_stream_from renders, on this client:
  * its subscriptions share the client's connection and recover missed messages after a reconnect.
- * Also sends client.sessionId with Turbo's requests. Call it before @hotwired/turbo-rails is
- * imported, which then keeps this element and opens no connection of its own.
+ * Also sends client.sessionId with Turbo's requests to the page's own origin. Call it before
+ * @hotwired/turbo-rails is imported, which then keeps this element and opens no connection of
+ * its own.
  */
 export function startTurboStreams(client: Client, options: TurboStreamsOptions = {}): void {
   const { closeDelay = 300, sessionHeader = "X-Socket-ID" } = options;
@@ -162,8 +167,9 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
 
   if (sessionHeader) {
     document.addEventListener("turbo:before-fetch-request", (event) => {
+      const { fetchOptions, url } = (event as BeforeFetchRequest).detail;
       const id = client.sessionId;
-      if (id) (event as BeforeFetchRequest).detail.fetchOptions.headers[sessionHeader] = id;
+      if (id && sameOrigin(url)) fetchOptions.headers[sessionHeader] = id;
     });
   }
 }
@@ -172,6 +178,16 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
 function sinceOf(el: HTMLElement): number | undefined {
   const since = parseInt(el.getAttribute("since") ?? "", 10);
   return since >= 0 ? since : undefined;
+}
+
+/** Whether a request goes to the page's own origin; false when its URL is missing or unreadable. */
+function sameOrigin(url: URL | string | undefined): boolean {
+  if (!url) return false;
+  try {
+    return new URL(url, location.href).origin === location.origin;
+  } catch {
+    return false;
+  }
 }
 
 function previewing(): boolean {

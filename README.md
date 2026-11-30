@@ -143,11 +143,14 @@ after a reconnect, so read it for each request:
 fetch("/messages", { method: "POST", headers: { "X-Socket-ID": cabby.sessionId ?? "" }, body });
 ```
 
-[`startTurboStreams`](#turbo-streams) adds it to Turbo's requests (links, forms). Without it:
+[`startTurboStreams`](#turbo-streams) adds it to Turbo's requests (links, forms) to the page's
+own origin only, since the id is also what the client presents to restore its session; a frame or
+a visit to another origin does not get it. Without it:
 
 ```js
 document.addEventListener("turbo:before-fetch-request", (event) => {
-  if (cabby.sessionId) event.detail.fetchOptions.headers["X-Socket-ID"] = cabby.sessionId;
+  const { fetchOptions, url } = event.detail;
+  if (cabby.sessionId && url.origin === location.origin) fetchOptions.headers["X-Socket-ID"] = cabby.sessionId;
 });
 ```
 
@@ -206,7 +209,7 @@ with `import "cabby";` as the first line of `application.js`.
 | Option | Default | |
 |---|---|---|
 | `closeDelay` | `300` | How long, in ms, a subscription stays open after its last element has gone; an element for the same stream on the next page (a Turbo Drive visit) keeps it. `0` or `false` closes it at once |
-| `sessionHeader` | `"X-Socket-ID"` | The header that carries `sessionId` on Turbo's requests; `false` sends none |
+| `sessionHeader` | `"X-Socket-ID"` | The header that carries `sessionId` on Turbo's requests to the page's own origin; `false` sends none |
 
 The element takes what turbo-rails' does: `channel`, `signed-stream-name` (a change subscribes
 again), and `data-*` attributes as snake_case params; and `since`, the server time (unix
