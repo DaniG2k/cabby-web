@@ -153,13 +153,18 @@ The client remembers the session id from the server's welcome and the stream pos
   messages after its last position.
 - Not restored: the client subscribes again with the same history request.
 
-A stream the client has a position for is asked from that position; the server uses `since`
-(the time of the last server ping, in seconds) only for streams the client has received nothing
-from, so a message is not delivered twice. Being in whole seconds, `since` can also bring messages
-published up to a second before the subscription began. Messages are delivered in stream order;
-`history` reports `{ ok: false }` when the server could not send them, or did not answer within
-`historyTimeout` (the held messages are then delivered as they arrived, and the next reconnect
-asks again from the same point).
+A stream the client has a position for is asked from that position (its highest offset); the
+server uses `since` (the time of the last server ping, in seconds) only for streams the client
+has received nothing from, so a message is not delivered twice. Being in whole seconds, `since`
+can also bring messages published up to a second before the subscription began. Missed messages
+are delivered in stream order; `history` reports `{ ok: false }` when the server could not send
+them, or did not answer within `historyTimeout` (the held messages are then delivered as they
+arrived, and the next reconnect asks again from the same point).
+
+Each message is delivered once. Two broadcasts published at the same moment can reach a client
+out of offset order: the later of the two to arrive is delivered when it arrives, and only a
+real repeat is dropped. The client tells them apart by the offsets it delivered lately, up to
+128 behind the stream's highest.
 
 Restored sessions and history need a broker on the server (`--broker=memory` or
 `--presets=broker`, or the Redis, NATS, SQLite or PostgreSQL broker); without one the

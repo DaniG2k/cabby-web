@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: a message that arrives after a later one of its stream is delivered. Two broadcasts
+  published at the same moment can reach a client out of offset order, and 0.1.0 dropped the
+  second to arrive as a repeat. The client now remembers the offsets each stream delivered
+  lately (up to 128 behind its highest) and drops only a real repeat. This also holds for the
+  messages held during a history request that got no answer.
 - `refreshToken`: called when the server answers `token_expired`; the client reconnects with the
   token it gives and keeps it.
 - `tokenFromPage()`, a ready-made `refreshToken`: loads the page again in the background and

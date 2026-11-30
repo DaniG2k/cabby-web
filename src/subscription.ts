@@ -48,7 +48,10 @@ export interface Link {
   historyTimeout: number;
 }
 
-type Position = { epoch: string; offset: number };
+/** A stream's highest delivered offset, and the offsets delivered within LATE_WINDOW of it. */
+type Position = { epoch: string; offset: number; recent: Set<number> };
+/** How far behind its stream's highest offset a message can arrive and still be told from a repeat. */
+const LATE_WINDOW = 128;
 type Held = { data: unknown; meta: MessageMeta };
 type Waiter = { resolve: () => void; reject: (error: Error) => void };
 type InfoRequest = { resolve: (info: PresenceInfo) => void; reject: (error: Error) => void; timer: unknown };
@@ -248,12 +251,28 @@ export class Subscription extends Emitter<SubscriptionEvents> {
 
   #deliver(data: unknown, meta: MessageMeta): void {
     const { stream, epoch = "", offset = 0 } = meta;
-    if (stream !== undefined) {
-      const seen = this.#positions.get(stream);
-      if (seen && seen.epoch === epoch && offset <= seen.offset) return;
-      this.#positions.set(stream, { epoch, offset });
-    }
+    if (stream !== undefined && !this.#advance(stream, epoch, offset)) return;
     this.emit("message", data, meta);
+  }
+
+  /**
+   * Notes a message's place in its stream; false when the message was delivered before. A
+   * message can arrive after a later one of its stream (two broadcasts handled at once): it is
+   * new unless its offset is among those delivered lately, or too far behind to tell.
+   */
+  #advance(stream: string, epoch: string, offset: number): boolean {
+    const seen = this.#positions.get(stream);
+    if (!seen || seen.epoch !== epoch) {
+      this.#positions.set(stream, { epoch, offset, recent: new Set([offset]) });
+      return true;
+    }
+    if (offset <= seen.offset - LATE_WINDOW || seen.recent.has(offset)) return false;
+    seen.recent.add(offset);
+    seen.offset = Math.max(seen.offset, offset);
+    if (seen.recent.size > 2 * LATE_WINDOW) {
+      for (const old of seen.recent) if (old <= seen.offset - LATE_WINDOW) seen.recent.delete(old);
+    }
+    return true;
   }
 
   #hold(): void {
@@ -319,7 +338,8 @@ export class Subscription extends Emitter<SubscriptionEvents> {
 
   #historyRequest(): Frame {
     const request: Frame = { since: this.#syncedAt };
-    if (this.#positions.size) request.streams = Object.fromEntries(this.#positions);
+    const streams = [...this.#positions].map(([stream, { epoch, offset }]) => [stream, { epoch, offset }]);
+    if (streams.length) request.streams = Object.fromEntries(streams);
     return request;
   }
 

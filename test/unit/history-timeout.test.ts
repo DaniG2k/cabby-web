@@ -50,11 +50,11 @@ test("an unanswered history request stops holding messages after the default 5 s
   assert.deepEqual(got, ["m1"]);
   assert.deepEqual(history, []);
   t.mock.timers.tick(1);
-  // In arrival order, with the duplicate of m1 dropped; m2 is older than m3 by then.
-  assert.deepEqual(got, ["m1", "m3"]);
+  // In arrival order, with the repeat of m1 dropped: m2 comes after m3, late but delivered.
+  assert.deepEqual(got, ["m1", "m3", "m2"]);
   assert.deepEqual(history, [{ ok: false }]);
   socket.receive({ identifier: ROOM, message: "m4", stream_id: "room", epoch: "e1", offset: 4 });
-  assert.deepEqual(got, ["m1", "m3", "m4"], "later messages are delivered right away");
+  assert.deepEqual(got, ["m1", "m3", "m2", "m4"], "later messages are delivered right away");
 });
 
 test("the history timeout is an option", (t) => {

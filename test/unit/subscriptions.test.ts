@@ -112,6 +112,32 @@ test("a message seen twice at the same stream position is delivered once", () =>
   assert.deepEqual(got, [1, 2]);
 });
 
+// Offsets of "room" in epoch "e1", as the listener got them.
+function offsetsOf(receive: number[]) {
+  const { client, socket } = connected();
+  const room = client.stream("room");
+  const got: number[] = [];
+  room.on("message", (_data, meta) => got.push(meta.offset!));
+  socket.receive({ type: "confirm_subscription", identifier: ROOM });
+  for (const offset of receive) {
+    socket.receive({ identifier: ROOM, message: offset, stream_id: "room", epoch: "e1", offset });
+  }
+  return got;
+}
+
+test("a message that arrives after a later one of its stream is delivered, once", () => {
+  assert.deepEqual(offsetsOf([41, 43, 42, 42, 43, 41]), [41, 43, 42]);
+});
+
+test("a repeat is still dropped after many messages", () => {
+  const run = Array.from({ length: 600 }, (_, i) => i + 1);
+  assert.deepEqual(offsetsOf([...run, 600, 599, 480]), run);
+});
+
+test("a message too far behind its stream to tell from a repeat is dropped", () => {
+  assert.deepEqual(offsetsOf([1000, 872, 873]), [1000, 873]);
+});
+
 test("perform() sends the action inside the JSON data string", () => {
   const { client, socket } = connected();
   const chat = client.channel("ChatChannel", { room: 1 });

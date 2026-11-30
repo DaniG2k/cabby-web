@@ -90,6 +90,20 @@ test("a session that is not restored resubscribes with the stream positions it h
   ]);
 });
 
+test("the history request asks from the highest offset, whatever order the messages came in", (t) => {
+  const { client, socket, reconnect } = setup(t);
+  client.stream("room");
+  socket.receive({ type: "confirm_subscription", identifier: ROOM });
+  for (const offset of [41, 43, 42]) {
+    socket.receive({ identifier: ROOM, message: offset, stream_id: "room", epoch: "e1", offset });
+  }
+  const next = reconnect();
+  next.welcome("sid-2", { restored: true, restored_ids: [ROOM] });
+  assert.deepEqual(next.takeSent(), [
+    `{"command":"history","identifier":${q(ROOM)},"history":{"since":1700000000,"streams":{"room":{"epoch":"e1","offset":43}}}}`,
+  ]);
+});
+
 test("the history baseline uses the server's clock from its pings", (t) => {
   const { client, socket, reconnect } = setup(t);
   client.stream("room");
