@@ -238,6 +238,18 @@ test("a stream whose epoch changed is asked from its old place; once rejected, f
   assert.deepEqual(reconnect(t).sent, [historyFrame({ since: 1700000005, streams: { room: { epoch: "e2", offset: 5 } } })]);
 });
 
+test("an answer ends the gaps: an offset skipped before it follows the late-message rule again", (t) => {
+  const { socket, got } = waitingForHistory(t);
+  t.mock.timers.tick(5000);
+  socket.receive(m(4)); // m2 and m3 are skipped while the request waits
+  const next = reconnect(t);
+  next.socket.receive({ type: "reject_history", identifier: ROOM });
+  for (let offset = 5; offset <= 140; offset++) next.socket.receive(m(offset));
+  next.socket.receive(m(2)); // more than 128 behind by now: too far to tell from a repeat
+  assert.equal(got.includes("m2"), false);
+  assert.equal(got.at(-1), "m140");
+});
+
 test("a reject_history ends the wait: repeats are dropped and the next request asks from the latest positions", (t) => {
   const { socket, got, history } = waitingForHistory(t);
   t.mock.timers.tick(5000);
