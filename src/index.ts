@@ -1,4 +1,5 @@
 export { Client, createClient } from "./client.ts";
+export { tokenFromPage, type PageTokenOptions } from "./token.ts";
 export type {
   ClientEvents,
   ClientOptions,

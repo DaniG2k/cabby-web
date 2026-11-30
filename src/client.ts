@@ -26,6 +26,11 @@ export interface ReconnectOptions {
 export interface ClientOptions {
   /** A JWT, or a function that returns one (called before each connection attempt). */
   token?: string | (() => string | Promise<string>);
+  /**
+   * Called when the server disconnects with token_expired; the token it gives is used from then
+   * on (none: connect without one). tokenFromPage() reads it from the page's meta tags.
+   */
+  refreshToken?: () => string | undefined | Promise<string | undefined>;
   /** The WebSocket implementation (default: the global WebSocket). */
   WebSocket?: WebSocketConstructor;
   /** Retry delays, or false to stay disconnected after a drop. */
@@ -70,6 +75,8 @@ export class Client extends Emitter<ClientEvents> {
   readonly #link: Link;
 
   #current: ClientState = "idle";
+  #token: ClientOptions["token"];
+  #refreshing = false;
   #sid: string | undefined;
   #wasRestored = false;
   #everConnected = false;
@@ -89,6 +96,7 @@ export class Client extends Emitter<ClientEvents> {
     super();
     this.#url = resolveUrl(url);
     this.#options = options;
+    this.#token = options.token;
     const Socket = options.WebSocket ?? (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket;
     if (!Socket) throw new Error("no WebSocket implementation: pass one as the WebSocket option");
     this.#Socket = Socket;
@@ -178,14 +186,20 @@ export class Client extends Emitter<ClientEvents> {
     this.#current = "connecting";
     const generation = ++this.#generation;
     const proceed = (token: string | undefined) => {
-      if (generation === this.#generation && !this.#stopped) this.#dial(token);
+      if (generation !== this.#generation || this.#stopped) return;
+      if (this.#refreshing) {
+        this.#token = token;
+        this.#refreshing = false;
+      }
+      this.#dial(token);
     };
     const retry = () => {
       if (generation === this.#generation && !this.#stopped) this.#scheduleReconnect();
     };
-    let token: string | Promise<string> | undefined;
+    const source = this.#refreshing ? this.#options.refreshToken : this.#token;
+    let token: string | undefined | Promise<string | undefined>;
     try {
-      token = typeof this.#options.token === "function" ? this.#options.token() : this.#options.token;
+      token = typeof source === "function" ? source() : source;
     } catch {
       return retry();
     }
@@ -254,7 +268,9 @@ export class Client extends Emitter<ClientEvents> {
     let willReconnect = !this.#stopped && this.#options.reconnect !== false;
     if (server && !server.reconnect) {
       // An expired token is worth another attempt when the client can get a new one.
-      willReconnect &&= server.reason === "token_expired" && typeof this.#options.token === "function";
+      const expired = server.reason === "token_expired";
+      this.#refreshing = expired && !!this.#options.refreshToken;
+      willReconnect &&= expired && (this.#refreshing || typeof this.#token === "function");
     }
     if (willReconnect) this.#scheduleReconnect();
     else {
