@@ -11,9 +11,9 @@ const token = (user: string, exp = now() + 300) => jwt({ ext: JSON.stringify({ u
 describe("JWT authentication and server disconnects", { skip: SKIP }, () => {
   let server: Server;
   const clients: Client[] = [];
-  const open = (options: Parameters<typeof createClient>[1]) => {
+  const open = (options: Parameters<typeof createClient>[1], url = server.url) => {
     const net = gate();
-    const c = createClient(server.url, { WebSocket: net.WebSocket, reconnect: { minDelay: 50, maxDelay: 200 }, ...options });
+    const c = createClient(url, { WebSocket: net.WebSocket, reconnect: { minDelay: 50, maxDelay: 200 }, ...options });
     clients.push(c);
     const disconnects: DisconnectEvent[] = [];
     c.on("disconnect", (e) => disconnects.push(e));
@@ -66,6 +66,19 @@ describe("JWT authentication and server disconnects", { skip: SKIP }, () => {
     await connected;
     assert.deepEqual(disconnects, [{ reason: "token_expired", willReconnect: true }]);
     assert.equal(calls, 2);
+  });
+
+  test("an expired token in the URL is replaced through refreshToken", async () => {
+    let calls = 0;
+    const refreshToken = async () => {
+      calls++;
+      return token("eve");
+    };
+    const { c, net, disconnects } = open({ refreshToken }, `${server.url}?jid=${token("eve", now() - 10)}`);
+    await c.stream("jwt-room").ready();
+    assert.deepEqual(disconnects, [{ reason: "token_expired", willReconnect: true }]);
+    assert.equal(calls, 1);
+    assert.equal(net.sockets.length, 2);
   });
 
   test("a server disconnect that says not to reconnect is honored", async () => {

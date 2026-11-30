@@ -55,6 +55,21 @@ describe("streams on a real server", { skip: SKIP }, () => {
     assert.equal((meta as { stream: string }).stream, "public-room");
   });
 
+  test("sessionId is the id a broadcast's exclude_socket skips (what X-Socket-ID carries)", async () => {
+    const [sender, other] = [open(), open()];
+    const got = new Map<Client, unknown[]>([[sender, []], [other, []]]);
+    for (const [c, list] of got) {
+      const room = c.stream("others-room");
+      room.on("message", (data) => list.push(data));
+      await room.ready();
+    }
+    await server.broadcast("others-room", { text: "not to the sender" }, { exclude_socket: sender.sessionId });
+    await server.broadcast("others-room", { text: "to all" });
+    await waitFor(() => got.get(other)!.length === 2 && got.get(sender)!.length === 1, "the broadcasts");
+    assert.deepEqual(got.get(other), [{ text: "not to the sender" }, { text: "to all" }]);
+    assert.deepEqual(got.get(sender), [{ text: "to all" }]);
+  });
+
   test("a signed stream is accepted and its broadcasts arrive", async () => {
     const c = open();
     const room = c.signedStream(signStream("signed-room", SECRET));

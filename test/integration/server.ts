@@ -39,7 +39,7 @@ function freePort(): Promise<number> {
 
 export interface Server {
   url: string;
-  broadcast(stream: string, data: unknown): Promise<void>;
+  broadcast(stream: string, data: unknown, meta?: object): Promise<void>;
   command(command: string, payload: unknown): Promise<void>;
   stop(): Promise<void>;
   log(): string;
@@ -89,7 +89,7 @@ export async function startServer(args: string[]): Promise<Server> {
 
   return {
     url: `ws://127.0.0.1:${port}/cable`,
-    broadcast: (stream, data) => post({ stream, data: JSON.stringify(data) }),
+    broadcast: (stream, data, meta) => post({ stream, data: JSON.stringify(data), meta }),
     command: (command, payload) => post({ command, payload }),
     log: () => output,
     stop: () =>
