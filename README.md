@@ -11,8 +11,8 @@ The package is not on the npm registry, so `npm install @cabby/web` will not fin
 from GitHub, or from the file attached to a release; either way it is imported as `@cabby/web`.
 
 ```sh
-npm install github:DaniG2k/cabby-web#v0.2.0
-npm install https://github.com/DaniG2k/cabby-web/releases/download/v0.2.0/cabby-web-0.2.0.tgz
+npm install github:DaniG2k/cabby-web#v0.3.0
+npm install https://github.com/DaniG2k/cabby-web/releases/download/v0.3.0/cabby-web-0.3.0.tgz
 ```
 
 Installing from GitHub builds the package on your machine (npm fetches its build tools for that

@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-11-30)
 
 Rails' `turbo_stream_from` tags run on the client: one connection, recovery and the session id
-for Turbo Streams.
+for Turbo Streams. A history request that got no answer is asked again from the same point.
 
 - `@cabby/web/turbo`, a second entry point, and `cabby-web-turbo.min.js`, its single-file build
   (about 1.1 KB minified and gzipped; the client does not grow). `startTurboStreams(client,
