@@ -1,9 +1,10 @@
 # @cabby/web
 
 The browser client for [Cabby](https://github.com/DaniG2k/cabby), the real-time server. No
-dependencies, about 3.8 KB minified and gzipped. Missed messages come back after a short
-disconnect; signed streams, whispers and presence work out of the box, and so do Rails'
-`turbo_stream_from` tags with [`@cabby/web/turbo`](#turbo-streams).
+dependencies, about 3.9 KB minified and gzipped. Missed messages come back after a short
+disconnect, and a server-rendered page gets those broadcast [since it was
+rendered](#server-rendered-pages-since); signed streams, whispers and presence work out of the
+box, and so do Rails' `turbo_stream_from` tags with [`@cabby/web/turbo`](#turbo-streams).
 
 ## Install
 
@@ -81,8 +82,9 @@ resolves against the page.
 
 Client:
 
-- `stream(name)`, `signedStream(signedName)`, `turboStream(signedName)`,
-  `channel(name, params)`: a subscription (the same identifier gives the same one).
+- `stream(name, options)`, `signedStream(signedName, options)`, `turboStream(signedName,
+  options)`, `channel(name, params, options)`: a subscription (the same identifier gives the same
+  one). `options.since`: see [Server-rendered pages](#server-rendered-pages-since).
 - `connect()`, `close()`; `state` (`idle`, `connecting`, `connected`, `closed`), `sessionId`,
   `restored`.
 - `on("connect", ({ restored, reconnected }) => ...)`,
@@ -94,9 +96,10 @@ Subscription:
 - `ready()`: resolves when the server confirms, rejects when it refuses.
 - `perform(action, data)`, `whisper(data)`: `false` when not subscribed (nothing is sent).
 - `presence.join(id, info)`, `presence.leave()`, `presence.info()`.
-- `unsubscribe()`; `state` (`pending`, `subscribed`, `rejected`, `closed`), `identifier`.
+- `unsubscribe()`; `state` (`pending`, `subscribed`, `rejected`, `closed`), `identifier`;
+  `syncedAt`, the server time (unix seconds) up to which it has every message.
 - Events: `message` `(data, { stream, epoch, offset })`, `subscribe` `({ restored })`,
-  `reject`, `presence` `({ type, id, info })`, `history` `({ ok })`.
+  `reject`, `presence` `({ type, id, info })`, `history` `({ ok, initial })`.
 
 Also exported: `tokenFromPage(options)`, a ready-made `refreshToken` (see [Tokens](#tokens)).
 From `@cabby/web/turbo`: `startTurboStreams(client, options)` (see [Turbo Streams](#turbo-streams)).
@@ -159,7 +162,7 @@ send: a broadcast to them still reaches the page that made the request.
 `<turbo-cable-stream-source>` elements that `turbo_stream_from` renders on the client, in place
 of Turbo's own Action Cable connection: one connection for the page, Turbo Stream actions missed
 during a disconnect applied after the reconnect, and the session id on Turbo's requests, so a
-broadcast `to_others` leaves the page that made the request out. About 1.1 KB minified and
+broadcast `to_others` leaves the page that made the request out. About 1.3 KB minified and
 gzipped, on top of the client.
 
 It must run before `@hotwired/turbo-rails` is evaluated, so call it in a module of its own and
@@ -206,11 +209,42 @@ with `import "cabby";` as the first line of `application.js`.
 | `sessionHeader` | `"X-Socket-ID"` | The header that carries `sessionId` on Turbo's requests; `false` sends none |
 
 The element takes what turbo-rails' does: `channel`, `signed-stream-name` (a change subscribes
-again), and `data-*` attributes as snake_case params; it has `connected` while its subscription
-is confirmed, and hands each message to Turbo as a `message` event. Elements for the same stream
-share one subscription. Elements in a Turbo preview (a cached page shown while the fresh one
-loads) do not subscribe, and a subscription waiting out its `closeDelay` stays open while a
-preview is shown: the fresh page decides.
+again), and `data-*` attributes as snake_case params; and `since`, the server time (unix
+seconds) the page was rendered at (see below; not a param, so it does not change the
+subscription). It has `connected` while its subscription is confirmed, and hands each message to
+Turbo as a `message` event. Elements for the same stream share one subscription. Elements in a
+Turbo preview (a cached page shown while the fresh one loads) do not subscribe, and a
+subscription waiting out its `closeDelay` stays open while a preview is shown: the fresh page
+decides.
+
+### `since` on the element
+
+An element with `since` asks for the broadcasts made to its stream since then, so those made
+between the render and the subscribe are applied (see
+[Server-rendered pages](#server-rendered-pages-since)). Across Turbo Drive visits:
+
+- An element with `since` that finds its stream's subscription without elements (the previous
+  page's, kept for `closeDelay`) replaces it with a new one that asks from its `since`. The
+  broadcasts made after the new page was rendered and before it replaced the old one went to the
+  old page; they come again, to the new one. A visit between two pages with the stream costs an
+  `unsubscribe` and a `subscribe`.
+- An element with `since` that joins a subscription other elements are using keeps it and asks
+  for nothing: what was broadcast after its `since` and before it came in was applied to the page
+  before its HTML was there, and is not applied again. This is the case of a `turbo_stream_from`
+  inside content added to a page that already has the stream (a frame, a stream action).
+- An element without `since` joins the subscription as in 0.3.0: a visit between pages with the
+  same stream subscribes again only after `closeDelay`.
+- `since` is used once, when the element first subscribes: an element moved in the page (a
+  `data-turbo-permanent` one, carried to the next page) keeps its subscription.
+- Before Turbo keeps a copy of the page for its cache, each `since` is set to the time up to
+  which its subscription has every message (`syncedAt`): the copy shows the page as it was left,
+  not as it was rendered. A page restored from it (the back button) gets what was broadcast
+  since it was left, plus, again, the broadcasts of up to a few seconds before (the last server
+  ping).
+
+Each element reports the answer to its history requests as a `cabby:history` event that
+bubbles, with the subscription's `history` event as `detail`: one `document.addEventListener`
+serves the page (see the recipes below).
 
 Called after turbo-rails has defined the element, `startTurboStreams` throws
 `<turbo-cable-stream-source> is already defined, most likely by @hotwired/turbo-rails; call
@@ -249,6 +283,73 @@ Restored sessions and history need a broker on the server (`--broker=memory` or
 `--presets=broker`, or the Redis, NATS, SQLite or PostgreSQL broker); without one the
 subscriptions still come back.
 
+## Server-rendered pages: `since`
+
+A page rendered on the server shows the state as of its render; the browser subscribes a little
+later, and what was broadcast in between is in neither. Give the subscription the time of the
+render, in unix seconds of the server's clock, and its first subscribe asks for the broadcasts
+since then:
+
+```js
+const renderedAt = Number(document.querySelector("#room").dataset.renderedAt); // e.g. Time.now.to_i
+const room = cabby.stream("room-1", { since: renderedAt });
+```
+
+The answer is handled as after a reconnect: messages that arrive meanwhile are held, then all
+are delivered in stream order, each once; `history` reports `{ ok: true, initial: true }`, or
+`{ ok: false, initial: true }` when the server could not answer (no broker) or did not answer
+within `historyTimeout`; an unanswered request is asked again, unchanged, after the next
+reconnect. `since` is used only by the call that creates the subscription: for an identifier
+already subscribed, the existing subscription is returned as it is (it has delivered everything
+since it began). For Turbo Streams, render the element's `since` attribute
+([above](#since-on-the-element)).
+
+`initial` tells the two failures apart. After a reconnect (`initial` absent) the page missed
+messages the server no longer has, and loading the page again fixes it. A failed first request
+(`initial: true`) would most likely fail again after a reload, on a server without a broker for
+example; reloading then would loop.
+
+Load the state again whenever a catch-up fails (a fetch cannot loop):
+
+```js
+room.on("history", ({ ok }) => {
+  if (!ok) loadMessages();
+});
+
+// Turbo Streams: the elements report it on the document
+document.addEventListener("cabby:history", async ({ detail }) => {
+  if (detail.ok) return;
+  const html = await (await fetch(location.href)).text();
+  const fresh = new DOMParser().parseFromString(html, "text/html");
+  document.querySelector("#messages").replaceWith(fresh.querySelector("#messages"));
+});
+```
+
+Or reload the page, only after a reconnect:
+
+```js
+document.addEventListener("cabby:history", ({ detail }) => {
+  if (!detail.ok && !detail.initial) location.reload();
+});
+```
+
+(`room.on("history", ({ ok, initial }) => ...)` for a subscription of your own.) On a server
+without a broker this reloads once after each lost connection, never in a loop.
+
+What `since` cannot promise:
+
+- Whole seconds: the broadcasts of the second the page was rendered in come again, also those
+  made just before the render, which the page already shows. Turbo drops a repeated `append` or
+  `prepend` whose element has an id already in the target (Rails' `dom_id` partials do); `replace`,
+  `update` and `remove` are the same the second time; other actions are applied twice.
+- Two clocks: `since` comes from the app server's clock and is compared with the Cabby server's.
+  A clock ahead of Cabby's loses the broadcasts of the difference; keep both on NTP.
+- What the server no longer keeps (`--history_ttl`, 300 s by default; `--history_limit`, 100
+  messages per stream): it sends what it still has and confirms, so `ok: true` cannot tell. A
+  stream with nothing stored (never used, or all expired) is confirmed too, so a quiet stream is
+  not a failure. A page older than the TTL, from Turbo's cache for example, misses what expired.
+- Elements joining a subscription in use do not catch up (see [above](#since-on-the-element)).
+
 ## Server flags
 
 | Feature | Cabby flags |
@@ -257,7 +358,7 @@ subscriptions still come back.
 | `signedStream(name)` | `--streams_secret` (or `--secret`) |
 | `turboStream(name)`, `startTurboStreams` | `--turbo_streams`, with `--turbo_streams_secret`, `--streams_secret` or `--secret` |
 | Whispers | on for public streams; `--streams_whisper` for signed ones |
-| Presence, history, restored sessions | a broker, e.g. `--broker=memory` |
+| Presence, history, restored sessions, `since` | a broker, e.g. `--broker=memory` |
 | JWT | `--jwt_secret` (`--enforce_jwt` to require it) |
 
 ## Not supported yet
@@ -269,8 +370,8 @@ subscriptions still come back.
 
 ## Compatibility
 
-Cabby 0.5.5 or later (tested with 0.5.5); `@cabby/web/turbo` was tested with Cabby 0.5.9 and
-turbo-rails 2.0.23 (Turbo 8.0.23). Current browsers. The package targets Node 22 or later
+Cabby 0.5.5 or later (tested with 0.5.5); `@cabby/web/turbo` and `since` were tested with Cabby
+0.5.9 and turbo-rails 2.0.23 (Turbo 8.0.23). Current browsers. The package targets Node 22 or later
 (global `WebSocket`) and was tested on Node 25.8.1; other runtimes work with the `WebSocket`
 option. The server also works with `@rails/actioncable` and `@anycable/web`.
 

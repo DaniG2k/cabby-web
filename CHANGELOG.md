@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+A server-rendered page gets the broadcasts made between its render and its subscribe, also
+across Turbo Drive visits.
+
+- `since` (unix seconds) for `stream`, `signedStream`, `turboStream` and `channel`, as a new last
+  argument `{ since }`: the first subscribe asks for the broadcasts since then, with the history
+  logic of a reconnect (held, delivered in order, each once, asked again until answered). Used
+  only when the call creates the subscription; an existing one is returned as it is.
+- The `history` event says `initial: true` for that first request, so an app can tell a failed
+  first request (which a reload would not fix) from a failed catch-up after a reconnect. Events
+  of subscriptions without `since` are unchanged (`{ ok }`).
+- `Subscription.syncedAt`: the server time up to which the subscription has every message.
+- `<turbo-cable-stream-source since="...">`: the element's first subscribe asks from `since`
+  (not a param: the identifier does not change). An element with `since` that finds its stream's
+  subscription without elements (kept for `closeDelay` across a visit) replaces it with one that
+  asks from its `since`, so the broadcasts made while the next page was on its way reach it;
+  joining a subscription other elements use, or without `since`, it works as before.
+- Before Turbo caches a page, each `since` is set to the subscription's `syncedAt`: a page
+  restored from the cache gets what was broadcast after it was left.
+- The elements dispatch `cabby:history` (it bubbles; `detail` is the `history` event), so a page
+  needs one `document.addEventListener` to react to a failed catch-up.
+- README: server-rendered pages and `since`, two recipes for a failed catch-up (load the state
+  again; reload the page only after a reconnect, which cannot loop), and what `since` cannot
+  promise.
+
 ## 0.3.0 (2026-11-30)
 
 Rails' `turbo_stream_from` tags run on the client: one connection, recovery and the session id
