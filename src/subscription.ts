@@ -48,10 +48,17 @@ export interface Link {
   historyTimeout: number;
 }
 
-/** A stream's highest delivered offset, and the offsets delivered within LATE_WINDOW of it. */
-type Position = { epoch: string; offset: number; recent: Set<number> };
+/**
+ * A stream's highest delivered offset, the offsets delivered within LATE_WINDOW of it and, while
+ * a history request waits for its answer, the runs of offsets below it never delivered.
+ */
+type Position = { epoch: string; offset: number; recent: Set<number>; gaps: Gap[] };
+/** The first and last offsets of a run a stream has not delivered. */
+type Gap = [first: number, last: number];
 /** How far behind its stream's highest offset a message can arrive and still be told from a repeat. */
 const LATE_WINDOW = 128;
+/** How many gaps a stream keeps; past it the oldest is given up (its messages count as repeats). */
+const MAX_GAPS = 128;
 type Held = { data: unknown; meta: MessageMeta };
 type Waiter = { resolve: () => void; reject: (error: Error) => void };
 type InfoRequest = { resolve: (info: PresenceInfo) => void; reject: (error: Error) => void; timer: unknown };
@@ -92,8 +99,8 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   /** Messages held while a history request is answered; undefined when none is. */
   #held: Held[] | undefined;
   #historyTimer: unknown;
-  /** A history request went unanswered: the baseline stays put until one is answered. */
-  #unanswered = false;
+  /** The history request waiting for its answer; asked again as it is until one comes. */
+  #asked: Frame | undefined;
   #joined: { id: string; info: unknown } | undefined;
   #joinSent = false;
   #waiters: Waiter[] = [];
@@ -200,7 +207,7 @@ export class Subscription extends Emitter<SubscriptionEvents> {
 
   /** @internal A ping from the server: everything up to its time has arrived. */
   synced(serverSeconds: number): void {
-    if (this.#current === "subscribed" && !this.#held && !this.#unanswered) this.#syncedAt = serverSeconds;
+    if (this.#current === "subscribed" && !this.#asked) this.#syncedAt = serverSeconds;
   }
 
   /** @internal */
@@ -220,13 +227,16 @@ export class Subscription extends Emitter<SubscriptionEvents> {
         this.emit("reject");
         return;
       case "confirm_history":
-      case "reject_history":
-        if (!this.#held) return; // none asked, or the wait for this answer is over
+      case "reject_history": {
+        if (!this.#asked) return; // none asked
+        const waiting = this.#held !== undefined; // else the timeout has reported it
         this.#release(true);
         this.#syncedAt = this.#link.serverNow();
-        this.#unanswered = false;
-        this.emit("history", { ok: frame.type === "confirm_history" });
+        this.#asked = undefined;
+        for (const position of this.#positions.values()) position.gaps = [];
+        if (waiting) this.emit("history", { ok: frame.type === "confirm_history" });
         return;
+      }
       case "presence":
         this.#presenceFrame(frame.message ?? {});
         return;
@@ -258,15 +268,29 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   /**
    * Notes a message's place in its stream; false when the message was delivered before. A
    * message can arrive after a later one of its stream (two broadcasts handled at once): it is
-   * new unless its offset is among those delivered lately, or too far behind to tell.
+   * new unless its offset is among those delivered lately, or too far behind to tell. While a
+   * history request waits for its answer, the offsets skipped over are kept as gaps, so that the
+   * answer's messages in them are new however far behind they are.
    */
   #advance(stream: string, epoch: string, offset: number): boolean {
     const seen = this.#positions.get(stream);
     if (!seen || seen.epoch !== epoch) {
-      this.#positions.set(stream, { epoch, offset, recent: new Set([offset]) });
+      const gaps: Gap[] = this.#asked ? [[-Infinity, offset - 1]] : [];
+      this.#positions.set(stream, { epoch, offset, recent: new Set([offset]), gaps });
       return true;
     }
-    if (offset <= seen.offset - LATE_WINDOW || seen.recent.has(offset)) return false;
+    const { gaps } = seen;
+    const i = gaps.findIndex(([first, last]) => first <= offset && offset <= last);
+    if (i >= 0) {
+      const [first, last] = gaps[i]!;
+      const split: Gap[] = [[first, offset - 1], [offset + 1, last]];
+      gaps.splice(i, 1, ...split.filter(([from, to]) => from <= to));
+    } else if (offset <= seen.offset - LATE_WINDOW || seen.recent.has(offset)) {
+      return false;
+    } else if (this.#asked && offset > seen.offset + 1) {
+      gaps.push([seen.offset + 1, offset - 1]);
+    }
+    if (gaps.length > MAX_GAPS) gaps.shift();
     seen.recent.add(offset);
     seen.offset = Math.max(seen.offset, offset);
     if (seen.recent.size > 2 * LATE_WINDOW) {
@@ -279,9 +303,8 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     this.#unhold();
     this.#held = [];
     this.#historyTimer = setTimeout(() => {
-      // No answer: deliver what arrived, as it arrived, and ask again from the same point next time.
+      // No answer: deliver what arrived, as it arrived; the next reconnect asks the same again.
       this.#release(false);
-      this.#unanswered = true;
       this.emit("history", { ok: false });
     }, this.#link.historyTimeout);
   }
@@ -337,7 +360,8 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   }
 
   #historyRequest(): Frame {
-    const request: Frame = { since: this.#syncedAt };
+    if (this.#asked) return this.#asked;
+    const request: Frame = (this.#asked = { since: this.#syncedAt });
     const streams = [...this.#positions].map(([stream, { epoch, offset }]) => [stream, { epoch, offset }]);
     if (streams.length) request.streams = Object.fromEntries(streams);
     return request;

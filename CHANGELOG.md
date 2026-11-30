@@ -17,6 +17,14 @@ for Turbo Streams.
 - Turbo's requests carry `sessionId` as `X-Socket-ID` (`sessionHeader`), so broadcasts to others
   leave the page that made the request out.
 - Set up after turbo-rails, `startTurboStreams` throws an error that says to import it first.
+- Fixed: after a history request that got no answer, the next reconnect asks again from the
+  same point for every stream, as documented. 0.2.0 asked from the positions of the messages
+  delivered meanwhile, so the messages between the old positions and those were never asked for
+  again. The request is now sent unchanged until an answer comes, also after a disconnect during
+  the wait; the messages delivered meanwhile come back in the answer and are dropped, and the
+  missed ones are delivered however many newer ones came first (while it waits, the client keeps
+  up to 128 runs of skipped offsets per stream). An answer that comes after the timeout ends the
+  wait the same way.
 
 ## 0.2.0 (2026-11-30)
 

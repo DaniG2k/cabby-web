@@ -116,10 +116,29 @@ export async function waitFor(check: () => boolean, what: string, timeout = 5000
 export function gate() {
   const sockets: WebSocket[] = [];
   let offline = false;
+  let losing: (() => void) | undefined;
   class GatedWebSocket extends WebSocket {
     constructor(url: string | URL, protocols?: string | string[]) {
       super(offline ? "ws://127.0.0.1:1/cable" : url, protocols);
       sockets.push(this);
+    }
+
+    override get onmessage() {
+      return super.onmessage;
+    }
+
+    override set onmessage(handler) {
+      super.onmessage =
+        handler &&
+        ((event: MessageEvent) => {
+          const frame = JSON.parse(String(event.data));
+          const answer = frame.type === "confirm_history" || (frame.type === undefined && "message" in frame);
+          if (!losing || !answer) return handler.call(this, event);
+          if (frame.type === "confirm_history") {
+            losing();
+            losing = undefined;
+          }
+        });
     }
   }
   return {
@@ -131,6 +150,13 @@ export function gate() {
     },
     restore() {
       offline = false;
+    },
+    /**
+     * Loses the next answer to a history request: its messages and its confirm_history never
+     * reach the client, as when a connection fails before they arrive. Resolves once it is lost.
+     */
+    loseHistoryAnswer(): Promise<void> {
+      return new Promise((resolve) => (losing = resolve));
     },
   };
 }

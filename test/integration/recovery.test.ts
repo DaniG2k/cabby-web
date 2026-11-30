@@ -61,6 +61,57 @@ describe("recovery with a restored session (memory broker)", { skip: SKIP }, () 
   });
 });
 
+describe("recovery after a history answer that did not arrive (memory broker)", { skip: SKIP }, () => {
+  let server: Server;
+  let client: Client | undefined;
+
+  before(async () => {
+    server = await startServer(["--public", "--broker=memory", "--broadcast_adapter=http"]);
+  });
+  after(async () => {
+    client?.close();
+    await server?.stop();
+  });
+
+  test("the next reconnect asks from the same point and gets the gap once", async () => {
+    const net = gate();
+    client = createClient(server.url, { WebSocket: net.WebSocket, reconnect: quick, historyTimeout: 300 });
+    const { connects, disconnects } = track(client);
+    const room = client.stream("lost-answer-room");
+    const got: unknown[] = [];
+    const history: HistoryEvent[] = [];
+    room.on("message", (data) => got.push(data));
+    room.on("history", (e) => history.push(e));
+    await room.ready();
+    await server.broadcast("lost-answer-room", "a");
+    await waitFor(() => got.length === 1, "the first message");
+
+    net.cut();
+    await waitFor(() => disconnects.length === 1, "the disconnect");
+    await server.broadcast("lost-answer-room", "b");
+    await server.broadcast("lost-answer-room", "c");
+    const lost = net.loseHistoryAnswer();
+    net.restore();
+    await lost;
+    await server.broadcast("lost-answer-room", "d");
+    await waitFor(() => history.length === 1, "the history timeout");
+    assert.deepEqual(got, ["a", "d"]);
+    assert.deepEqual(history, [{ ok: false }]);
+
+    net.cut();
+    await waitFor(() => disconnects.length === 2, "the second disconnect");
+    net.restore();
+    await waitFor(() => connects.length === 3 && history.length === 2, "the second reconnect and its answer");
+    assert.deepEqual(connects[2], { restored: true, reconnected: true });
+    assert.deepEqual(got, ["a", "d", "b", "c"], "b and c arrive; d comes back too and is dropped");
+    assert.deepEqual(history, [{ ok: false }, { ok: true }]);
+
+    await server.broadcast("lost-answer-room", "e");
+    await waitFor(() => got.length === 5, "a live message");
+    assert.deepEqual(got, ["a", "d", "b", "c", "e"]);
+  });
+});
+
 describe("recovery through the history when the session has expired", { skip: SKIP }, () => {
   let server: Server;
   let client: Client | undefined;
