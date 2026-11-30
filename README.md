@@ -2,7 +2,8 @@
 
 The browser client for [Cabby](https://github.com/DaniG2k/cabby), the real-time server. No
 dependencies, about 3.6 KB minified and gzipped. Missed messages come back after a short
-disconnect; signed streams, whispers and presence work out of the box.
+disconnect; signed streams, whispers and presence work out of the box, and so do Rails'
+`turbo_stream_from` tags with [`@cabby/web/turbo`](#turbo-streams).
 
 ## Install
 
@@ -98,6 +99,7 @@ Subscription:
   `reject`, `presence` `({ type, id, info })`, `history` `({ ok })`.
 
 Also exported: `tokenFromPage(options)`, a ready-made `refreshToken` (see [Tokens](#tokens)).
+From `@cabby/web/turbo`: `startTurboStreams(client, options)` (see [Turbo Streams](#turbo-streams)).
 
 ## Tokens
 
@@ -135,18 +137,85 @@ out of the broadcasts that request makes. It is set once the client is connected
 after a reconnect, so read it for each request:
 
 ```js
-// fetch
 fetch("/messages", { method: "POST", headers: { "X-Socket-ID": cabby.sessionId ?? "" }, body });
+```
 
-// Turbo's requests (links, forms)
+[`startTurboStreams`](#turbo-streams) adds it to Turbo's requests (links, forms). Without it:
+
+```js
 document.addEventListener("turbo:before-fetch-request", (event) => {
   if (cabby.sessionId) event.detail.fetchOptions.headers["X-Socket-ID"] = cabby.sessionId;
 });
 ```
 
-The id names this client's connection, so what is skipped is this client's own subscriptions. A
-`turbo_stream_from` tag subscribes through Turbo's own connection, which has no id to send: a
-broadcast to it still reaches the page that made the request.
+The id names this client's connection, so what is skipped is this client's own subscriptions:
+its streams and channels, and the `turbo_stream_from` tags once `startTurboStreams` runs them on
+this client. Without it, those tags subscribe through Turbo's own connection, which has no id to
+send: a broadcast to them still reaches the page that made the request.
+
+## Turbo Streams
+
+`startTurboStreams(client, options)`, from `@cabby/web/turbo`, runs the
+`<turbo-cable-stream-source>` elements that `turbo_stream_from` renders on the client, in place
+of Turbo's own Action Cable connection: one connection for the page, Turbo Stream actions missed
+during a disconnect applied after the reconnect, and the session id on Turbo's requests, so a
+broadcast `to_others` leaves the page that made the request out. About 1.1 KB minified and
+gzipped, on top of the client.
+
+It must run before `@hotwired/turbo-rails` is evaluated, so call it in a module of its own and
+import that module first: imports run before the code of the module that imports them, so a call
+next to `import "@hotwired/turbo-rails"` comes too late. turbo-rails then keeps this element and
+opens no connection; everything else it does stays.
+
+```js
+// cabby.js
+import { createClient } from "@cabby/web";
+import { startTurboStreams } from "@cabby/web/turbo";
+
+export const cabby = createClient("/cable");
+startTurboStreams(cabby);
+
+// application.js
+import "./cabby.js"; // first
+import "@hotwired/turbo-rails";
+```
+
+With an import map, pin `@cabby/web/turbo` to `cabby-web-turbo.min.js` (attached to each release,
+`dist/` after a build) next to `cabby-web.min.js`, and the setup module too:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "@hotwired/turbo-rails": "/js/turbo.min.js",
+      "@cabby/web": "/js/cabby-web.min.js",
+      "@cabby/web/turbo": "/js/cabby-web-turbo.min.js",
+      "cabby": "/js/cabby.js",
+      "application": "/js/application.js"
+    }
+  }
+</script>
+<script type="module">import "application";</script>
+```
+
+with `import "cabby";` as the first line of `application.js`.
+
+| Option | Default | |
+|---|---|---|
+| `closeDelay` | `300` | How long, in ms, a subscription stays open after its last element has gone; an element for the same stream on the next page (a Turbo Drive visit) keeps it. `0` or `false` closes it at once |
+| `sessionHeader` | `"X-Socket-ID"` | The header that carries `sessionId` on Turbo's requests; `false` sends none |
+
+The element takes what turbo-rails' does: `channel`, `signed-stream-name` (a change subscribes
+again), and `data-*` attributes as snake_case params; it has `connected` while its subscription
+is confirmed, and hands each message to Turbo as a `message` event. Elements for the same stream
+share one subscription. Elements in a Turbo preview (a cached page shown while the fresh one
+loads) do not subscribe, and a subscription waiting out its `closeDelay` stays open while a
+preview is shown: the fresh page decides.
+
+Called after turbo-rails has defined the element, `startTurboStreams` throws
+`<turbo-cable-stream-source> is already defined, most likely by @hotwired/turbo-rails; call
+startTurboStreams() in a module imported before @hotwired/turbo-rails`. Called again with the
+same client it does nothing; with another client it throws.
 
 ## Recovery
 
@@ -180,7 +249,7 @@ subscriptions still come back.
 |---|---|
 | `stream(name)` | `--public_streams` (or `--public`) |
 | `signedStream(name)` | `--streams_secret` (or `--secret`) |
-| `turboStream(name)` | `--turbo_streams`, with `--turbo_streams_secret`, `--streams_secret` or `--secret` |
+| `turboStream(name)`, `startTurboStreams` | `--turbo_streams`, with `--turbo_streams_secret`, `--streams_secret` or `--secret` |
 | Whispers | on for public streams; `--streams_whisper` for signed ones |
 | Presence, history, restored sessions | a broker, e.g. `--broker=memory` |
 | JWT | `--jwt_secret` (`--enforce_jwt` to require it) |
@@ -194,7 +263,8 @@ subscriptions still come back.
 
 ## Compatibility
 
-Cabby 0.5.5 or later (tested with 0.5.5). Current browsers. The package targets Node 22 or later
+Cabby 0.5.5 or later (tested with 0.5.5); `@cabby/web/turbo` was tested with Cabby 0.5.9 and
+turbo-rails 2.0.23 (Turbo 8.0.23). Current browsers. The package targets Node 22 or later
 (global `WebSocket`) and was tested on Node 25.8.1; other runtimes work with the `WebSocket`
 option. The server also works with `@rails/actioncable` and `@anycable/web`.
 
@@ -209,7 +279,7 @@ npm run build && npm run size && npm run smoke
 ```
 
 `npm run build` writes `dist/`: the ES modules with their type declarations, and
-`dist/cabby-web.min.js`. Releases are described in [RELEASING.md](RELEASING.md).
+`dist/cabby-web.min.js` and `dist/cabby-web-turbo.min.js`. Releases are described in [RELEASING.md](RELEASING.md).
 
 The integration tests start the `cabby` binary that `CABBY_BIN` names, or the one on the `PATH`,
 and are skipped without one. The tests run the TypeScript sources directly through Node's type

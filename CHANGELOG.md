@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Rails' `turbo_stream_from` tags run on the client: one connection, recovery and the session id
+for Turbo Streams.
+
+- `@cabby/web/turbo`, a second entry point, and `cabby-web-turbo.min.js`, its single-file build
+  (about 1.1 KB minified and gzipped; the client does not grow). `startTurboStreams(client,
+  options)` defines `<turbo-cable-stream-source>` on the client; imported before
+  `@hotwired/turbo-rails`, turbo-rails keeps it and opens no Action Cable connection.
+- The element takes turbo-rails' attributes (`channel`, `signed-stream-name`, `data-*` params),
+  has `connected` while its subscription is confirmed, and hands each message to Turbo. Elements
+  for one stream share its subscription; a subscription stays open for 300 ms after its last
+  element has gone (`closeDelay`), so a Turbo Drive visit between pages with the same stream does
+  not subscribe again. Elements in a Turbo preview do not subscribe.
+- Turbo's requests carry `sessionId` as `X-Socket-ID` (`sessionHeader`), so broadcasts to others
+  leave the page that made the request out.
+- Set up after turbo-rails, `startTurboStreams` throws an error that says to import it first.
+
 ## 0.2.0 (2026-11-30)
 
 A message that arrives late is no longer dropped, and an expired token can be refreshed.
