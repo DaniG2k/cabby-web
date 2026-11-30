@@ -108,9 +108,9 @@ a new token; any other `reconnect: false` from the server stops the client. A `r
 fails is asked again after the reconnect delay; one that gives no token lets the client connect
 without one (the server then asks the app, if it can).
 
-`tokenFromPage()` loads the current page again in the background (with its cookies, bypassing the
-cache) and reads the new token from its `<meta name="cabby-token">`, else from the `jid` query
-parameter of its `<meta name="action-cable-url">`, the tags `cabby_token_meta_tag` and
+`tokenFromPage()` loads the current page again in the background (with its cookies, and not from
+the cache) and reads the new token from its `<meta name="cabby-token">`, else from the `jid`
+query parameter of its `<meta name="action-cable-url">`, the tags `cabby_token_meta_tag` and
 `action_cable_with_jwt_meta_tag` render in cabby-rails:
 
 ```js
