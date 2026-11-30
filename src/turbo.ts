@@ -59,6 +59,9 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
     });
     sub.on("subscribe", () => mark(sub));
     sub.on("reject", () => mark(sub));
+    sub.on("history", (detail) => {
+      for (const el of elements) el.dispatchEvent(new CustomEvent("cabby:history", { bubbles: true, detail }));
+    });
     return elements;
   };
 
@@ -94,10 +97,21 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
     for (const sub of sources.keys()) mark(sub);
   });
 
+  // The copy Turbo keeps shows the page as it is now, not as it was rendered: a page restored
+  // from it asks from the time up to which its subscriptions have every message.
+  document.addEventListener("turbo:before-cache", () => {
+    for (const [{ syncedAt }, elements] of sources) {
+      if (syncedAt === undefined) continue;
+      for (const el of elements) if (el.hasAttribute("since")) el.setAttribute("since", String(syncedAt));
+    }
+  });
+
   class TurboCableStreamSource extends HTMLElement {
     static readonly observedAttributes = ["channel", "signed-stream-name"];
     static readonly client = client;
     #sub: Subscription | undefined;
+    /** False once the element has subscribed: since tells the state of the page it came in. */
+    #fresh = true;
 
     connectedCallback(): void {
       // Elements of a preview wait: the page that replaces it subscribes.
@@ -113,14 +127,27 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
       if (this.#sub) this.#subscribe();
     }
 
-    /** Joins the subscription the attributes name, leaving the previous one if it was another. */
+    /**
+     * Joins the subscription the attributes name, leaving the previous one if it was another. An
+     * element with since that comes to a subscription no element uses (kept for closeDelay) starts
+     * a new one from since: the messages after it went to the page this one replaced.
+     */
     #subscribe(): void {
-      const sub = client.channel(this.getAttribute("channel") ?? "", {
-        signed_stream_name: this.getAttribute("signed-stream-name"),
-        ...snakeize(this.dataset),
-      });
+      const since = this.#fresh ? sinceOf(this) : undefined;
+      this.#fresh = false;
+      const open = () =>
+        client.channel(
+          this.getAttribute("channel") ?? "",
+          { signed_stream_name: this.getAttribute("signed-stream-name"), ...snakeize(this.dataset) },
+          { since },
+        );
+      let sub = open();
       if (sub === this.#sub) return;
       this.disconnectedCallback();
+      if (since !== undefined && closing.has(sub)) {
+        close(sub);
+        sub = open();
+      }
       this.#sub = sub;
       join(this, sub);
     }
@@ -134,6 +161,12 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
       if (id) (event as BeforeFetchRequest).detail.fetchOptions.headers[sessionHeader] = id;
     });
   }
+}
+
+/** The since attribute: unix seconds, or undefined when missing or not a number. */
+function sinceOf(el: HTMLElement): number | undefined {
+  const since = parseInt(el.getAttribute("since") ?? "", 10);
+  return since >= 0 ? since : undefined;
 }
 
 function previewing(): boolean {

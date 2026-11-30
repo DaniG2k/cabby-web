@@ -305,3 +305,155 @@ test("set up twice: harmless with the same client, an error with another", (t) =
   const other = createClient("ws://cable.test/cable", { WebSocket: FakeSocket, autoConnect: false });
   assert.throws(() => startTurboStreams(other), /Turbo Streams already run on another client/);
 });
+
+// --- since: the time the page shows the state of ---
+
+const SINCE = 1_699_999_990;
+const subscribeSince = (identifier: string, since = SINCE) => ({ command: "subscribe", identifier, history: { since } });
+const history = (identifier: string, type = "confirm_history") => FakeSocket.last.receive({ type, identifier });
+const offset = (identifier: string, data: string, offset: number) =>
+  FakeSocket.last.receive({ identifier, message: data, stream_id: "room", epoch: "e1", offset });
+
+test("an element with since asks for the messages since then; since is not a param", (t) => {
+  const { page, turbo } = started(t);
+  const el = page.add(page.source("room", { since: SINCE }));
+  assert.deepEqual(sent(), [subscribeSince(id("room"))]);
+  confirm(id("room"));
+  offset(id("room"), "live", 2);
+  offset(id("room"), "missed", 1);
+  assert.deepEqual(turbo.from(el), [], "held until the answer");
+  history(id("room"));
+  assert.deepEqual(turbo.from(el), ["missed", "live"]);
+});
+
+test("a since that is not a number is not used", (t) => {
+  const { page } = started(t);
+  page.add(page.source("a", { since: "" }));
+  page.add(page.source("b", { since: "soon" }));
+  assert.deepEqual(sent(), [subscribe(id("a")), subscribe(id("b"))]);
+});
+
+test("a visit to a page with since replaces the subscription the last page left, and asks from the new since", (t) => {
+  const { page, turbo } = started(t);
+  const old = page.add(page.source("room", { since: SINCE - 60 }));
+  confirm(id("room"));
+  history(id("room"));
+  sent();
+  // Broadcast after the next page was rendered, before it replaced this one: the old page gets it.
+  offset(id("room"), "between", 7);
+  page.remove(old);
+  const fresh = page.add(page.source("room", { since: SINCE }));
+  assert.deepEqual(sent(), [unsubscribe(id("room")), subscribeSince(id("room"))]);
+  assert.equal(fresh.hasAttribute("connected"), false, "connected once the new subscription is");
+  confirm(id("room"));
+  offset(id("room"), "between", 7);
+  history(id("room"));
+  assert.deepEqual([turbo.from(old), turbo.from(fresh)], [["between"], ["between"]], "the new page gets it too, once");
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent(), []);
+});
+
+test("with closeDelay 0 the visit subscribes again from the new since", (t) => {
+  const { page } = started(t, { closeDelay: 0 });
+  page.remove(page.add(page.source("room")));
+  sent();
+  page.add(page.source("room", { since: SINCE }));
+  assert.deepEqual(sent(), [subscribeSince(id("room"))]);
+});
+
+test("an element with since that joins a subscription other elements use keeps it", (t) => {
+  const { page, turbo } = started(t);
+  const a = page.add(page.source("room", { since: SINCE }));
+  confirm(id("room"));
+  history(id("room"));
+  sent();
+  const b = page.add(page.source("room", { since: SINCE + 5 }));
+  assert.deepEqual(sent(), [], "no second subscribe, no history request");
+  assert.equal(b.hasAttribute("connected"), true);
+  offset(id("room"), "both", 1);
+  assert.deepEqual([turbo.from(a), turbo.from(b)], [["both"], ["both"]]);
+});
+
+test("an element moved in the page (a permanent element) keeps its subscription", (t) => {
+  const { page } = started(t);
+  const el = page.add(page.source("room", { since: SINCE }));
+  confirm(id("room"));
+  history(id("room"));
+  sent();
+  page.remove(el);
+  page.add(el);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent(), [], "its since was used when it first subscribed");
+  assert.equal(el.hasAttribute("connected"), true);
+});
+
+test("elements of a preview with since do not subscribe", (t) => {
+  const { page } = started(t);
+  page.preview(true);
+  page.add(page.source("room", { since: SINCE }));
+  assert.deepEqual(sent(), []);
+});
+
+test("the elements report each history answer as a cabby:history event that bubbles", (t) => {
+  const { page } = started(t);
+  const a = page.add(page.source("room", { since: SINCE }));
+  const b = page.add(page.source("room", { since: SINCE }));
+  const events: [unknown, unknown, boolean][] = [];
+  for (const el of [a, b]) {
+    el.addEventListener("cabby:history", (e) => events.push([e.target, (e as CustomEvent).detail, e.bubbles]));
+  }
+  confirm(id("room"));
+  history(id("room"), "reject_history");
+  assert.deepEqual(events, [
+    [a, { ok: false, initial: true }, true],
+    [b, { ok: false, initial: true }, true],
+  ]);
+
+  events.length = 0;
+  FakeSocket.last.drop();
+  t.mock.timers.tick(100);
+  FakeSocket.last.welcome("sid-2");
+  confirm(id("room"));
+  history(id("room"), "reject_history");
+  assert.deepEqual(
+    events.map(([, detail]) => detail),
+    [{ ok: false }, { ok: false }],
+    "after a reconnect: not initial",
+  );
+});
+
+test("before Turbo caches the page, since is set to the time the page has every message up to", (t) => {
+  const { page } = started(t);
+  const el = page.add(page.source("room", { since: SINCE }));
+  const plain = page.add(page.source("other"));
+  page.beforeCache();
+  assert.equal(el.getAttribute("since"), String(SINCE), "the answer has not come: unchanged");
+  confirm(id("room"));
+  confirm(id("other"));
+  history(id("room"));
+  FakeSocket.last.receive({ type: "ping", message: 1700000042 });
+  page.beforeCache();
+  assert.equal(el.getAttribute("since"), "1700000042");
+  assert.equal(plain.hasAttribute("since"), false, "an element without since gets none");
+  assert.deepEqual(
+    sent().filter((frame) => frame.command !== "pong"),
+    [subscribeSince(id("room")), subscribe(id("other"))],
+    "and nothing subscribes again",
+  );
+});
+
+test("a page restored from the cache asks from the time it was cached", (t) => {
+  const { page } = started(t);
+  const el = page.add(page.source("room", { since: SINCE }));
+  confirm(id("room"));
+  history(id("room"));
+  FakeSocket.last.receive({ type: "ping", message: 1700000042 });
+  page.beforeCache();
+  const cached = el.getAttribute("since")!;
+  page.remove(el);
+  t.mock.timers.tick(1000);
+  sent();
+  // Turbo renders a copy of the cached page: new elements with the attributes it had.
+  page.add(page.source("room", { since: cached }));
+  assert.deepEqual(sent(), [subscribeSince(id("room"), 1700000042)]);
+});

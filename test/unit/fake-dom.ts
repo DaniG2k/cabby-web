@@ -89,14 +89,22 @@ export function installPage() {
       return (g.Turbo = new FakeTurbo());
     },
     /** A <turbo-cable-stream-source>, not yet in the page. */
-    source(signedName: string, { channel = "Turbo::StreamsChannel", data = {} as Record<string, string> } = {}) {
+    source(
+      signedName: string,
+      { channel = "Turbo::StreamsChannel", data = {} as Record<string, string>, since = undefined as string | number | undefined } = {},
+    ) {
       const Element = registry.get("turbo-cable-stream-source");
       if (!Element) throw new Error("<turbo-cable-stream-source> is not defined");
       const el = new Element();
       el.dataset = { ...data };
       el.setAttribute("channel", channel);
       el.setAttribute("signed-stream-name", signedName);
+      if (since !== undefined) el.setAttribute("since", String(since));
       return el;
+    },
+    /** Dispatches turbo:before-cache, as Turbo does before it keeps a copy of the page. */
+    beforeCache(): void {
+      document.dispatchEvent(new Event("turbo:before-cache"));
     },
     add<E extends FakeElement>(el: E): E {
       el.isConnected = true;
