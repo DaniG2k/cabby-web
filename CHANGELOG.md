@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-11-30)
 
 A server-rendered page gets the broadcasts made between its render and its subscribe, also
 across Turbo Drive visits.
