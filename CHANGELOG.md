@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-11-30)
+
+The session header stays on the page's own origin, and a subscribe the server leaves unanswered
+is sent again.
 
 - The session header (`sessionHeader` of `startTurboStreams`, `X-Socket-ID` by default) is added
   only to requests to the page's own origin: a `<turbo-frame src>` or a visit to another origin
