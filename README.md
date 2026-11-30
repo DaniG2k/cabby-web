@@ -1,7 +1,7 @@
 # @cabby/web
 
 The browser client for [Cabby](https://github.com/DaniG2k/cabby), the real-time server. No
-dependencies, about 3 KB minified and gzipped. Missed messages come back after a short
+dependencies, about 3.5 KB minified and gzipped. Missed messages come back after a short
 disconnect; signed streams, whispers and presence work out of the box.
 
 ## Install
@@ -70,6 +70,7 @@ resolves against the page.
 | Option | Default | |
 |---|---|---|
 | `token` | none | A JWT, or a function returning one (or a promise), called before each connection attempt |
+| `refreshToken` | none | A function returning a new JWT (or a promise), called after the server answers `token_expired`; that token is used from then on |
 | `reconnect` | `{ minDelay: 500, maxDelay: 10000 }` | Retry delays in ms, doubling with jitter; `false` to stay disconnected |
 | `pingInterval` | `3000` | The server's `--ping_interval`, in ms |
 | `missedPings` | `2` | Pings that may go missing before the connection counts as dead and is replaced |
@@ -96,9 +97,52 @@ Subscription:
 - Events: `message` `(data, { stream, epoch, offset })`, `subscribe` `({ restored })`,
   `reject`, `presence` `({ type, id, info })`, `history` `({ ok })`.
 
-The token goes to the server as the WebSocket subprotocol `cabby-token.<jwt>`. When the server
-answers `token_expired`, a client with a token function reconnects with a new token; any other
-`reconnect: false` from the server stops the client.
+Also exported: `tokenFromPage(options)`, a ready-made `refreshToken` (see [Tokens](#tokens)).
+
+## Tokens
+
+The token goes to the server as the WebSocket subprotocol `cabby-token.<jwt>`; a token already in
+the URL's query (`?jid=`) works too, and the subprotocol one wins when both are there. When the
+server answers `token_expired`, a client with `refreshToken` (or a token function) reconnects with
+a new token; any other `reconnect: false` from the server stops the client. A `refreshToken` that
+fails is asked again after the reconnect delay; one that gives no token lets the client connect
+without one (the server then asks the app, if it can).
+
+`tokenFromPage()` loads the current page again in the background (with its cookies, bypassing the
+cache) and reads the new token from its `<meta name="cabby-token">`, else from the `jid` query
+parameter of its `<meta name="action-cable-url">`, the tags `cabby_token_meta_tag` and
+`action_cable_with_jwt_meta_tag` render in cabby-rails:
+
+```js
+import { createClient, tokenFromPage } from "@cabby/web";
+
+const url = document.querySelector('meta[name="action-cable-url"]').content; // the token is in it
+const cabby = createClient(url, { refreshToken: tokenFromPage() });
+
+// or with the token in a meta tag of its own
+const token = document.querySelector('meta[name="cabby-token"]').content;
+createClient("wss://cable.example.com/cable", { token, refreshToken: tokenFromPage() });
+```
+
+Options: `url` (the page to load, default the current one) and `param` (the query parameter,
+default `jid`, cabby-rails' `jwt_param`).
+
+## Sending the session id with requests
+
+`sessionId` is the id the server skips when a broadcast says `exclude_socket`. Send it as
+`X-Socket-ID` with the app's own requests, and cabby-rails' `to_others: true` leaves this client
+out of the broadcasts that request makes. It is set once the client is connected, and can change
+after a reconnect, so read it for each request:
+
+```js
+// fetch
+fetch("/messages", { method: "POST", headers: { "X-Socket-ID": cabby.sessionId ?? "" }, body });
+
+// Turbo's requests (links, forms)
+document.addEventListener("turbo:before-fetch-request", (event) => {
+  if (cabby.sessionId) event.detail.fetchOptions.headers["X-Socket-ID"] = cabby.sessionId;
+});
+```
 
 ## Recovery
 

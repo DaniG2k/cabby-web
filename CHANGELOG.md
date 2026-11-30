@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `refreshToken`: called when the server answers `token_expired`; the client reconnects with the
+  token it gives and keeps it.
+- `tokenFromPage()`, a ready-made `refreshToken`: loads the page again in the background and
+  reads the new token from its `cabby-token` meta tag, or from the `jid` parameter of its
+  `action-cable-url` meta tag.
+- README: sending `sessionId` as `X-Socket-ID` with `fetch` and with Turbo's requests, for
+  broadcasts to everyone but this client.
+
 ## 0.1.0 (2026-11-29)
 
 The first release: a browser connects to Cabby and keeps its messages across short disconnects.
