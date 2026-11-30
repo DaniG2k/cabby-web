@@ -1,5 +1,5 @@
 // Prints the size of the code a page loads: the multi-file entry point bundled and
-// minified, and the single-file build as shipped; each with and without gzip.
+// minified, and the single-file builds as shipped; each with and without gzip.
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
@@ -16,4 +16,4 @@ const bundled = await build({
   write: false,
 });
 report("dist/index.js, bundled", bundled.outputFiles[0].contents);
-report("dist/cabby-web.min.js", readFileSync("dist/cabby-web.min.js"));
+for (const file of ["dist/cabby-web.min.js", "dist/cabby-web-turbo.min.js"]) report(file, readFileSync(file));

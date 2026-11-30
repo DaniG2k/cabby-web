@@ -1,5 +1,6 @@
-// Builds dist/: the ES modules with type declarations (the package entry point), and
-// dist/cabby-web.min.js, the same API in one minified module for pages without a bundler.
+// Builds dist/: the ES modules with type declarations (the package's entry points), and for pages
+// without a bundler one minified module per entry point: dist/cabby-web.min.js, the client, and
+// dist/cabby-web-turbo.min.js, the Turbo stream source (which takes the client as an argument).
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,14 +18,18 @@ for (const file of readdirSync("dist")) {
   writeFileSync(path, readFileSync(path, "utf8").replace(/(from "\.\/[^"]+)\.ts"/g, '$1.js"'));
 }
 
-await build({
-  entryPoints: ["dist/index.js"],
-  outfile: "dist/cabby-web.min.js",
-  bundle: true,
-  minify: true,
-  format: "esm",
-  target: "es2022",
-  legalComments: "none",
-  banner: { js: `/*! @cabby/web ${version} | MIT License | https://github.com/DaniG2k/cabby-web */` },
-  logLevel: "warning",
-});
+const single = (entry, outfile, name) =>
+  build({
+    entryPoints: [entry],
+    outfile,
+    bundle: true,
+    minify: true,
+    format: "esm",
+    target: "es2022",
+    legalComments: "none",
+    banner: { js: `/*! ${name} ${version} | MIT License | https://github.com/DaniG2k/cabby-web */` },
+    logLevel: "warning",
+  });
+
+await single("dist/index.js", "dist/cabby-web.min.js", "@cabby/web");
+await single("dist/turbo.js", "dist/cabby-web-turbo.min.js", "@cabby/web/turbo");

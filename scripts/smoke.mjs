@@ -1,12 +1,17 @@
-// Loads the published entry point by the package name, as an application would,
-// and, when a cabby server is available (CABBY_BIN), receives one broadcast with it.
+// Loads the published entry points by the package name, as an application would,
+// and, when a cabby server is available (CABBY_BIN), receives one broadcast with the client.
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import * as web from "@cabby/web";
+import * as turbo from "@cabby/web/turbo";
 
-const names = Object.keys(web).sort().join(", ");
-console.log(`exports: ${names}`);
-if (typeof web.createClient !== "function") throw new Error("createClient is missing");
+for (const [name, module, expected] of [
+  ["@cabby/web", web, "createClient"],
+  ["@cabby/web/turbo", turbo, "startTurboStreams"],
+]) {
+  console.log(`${name} exports: ${Object.keys(module).sort().join(", ")}`);
+  if (typeof module[expected] !== "function") throw new Error(`${expected} is missing`);
+}
 
 const bin = process.env.CABBY_BIN;
 if (!bin) {

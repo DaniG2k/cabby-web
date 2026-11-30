@@ -12,6 +12,7 @@
     "cabby",
     "websocket",
     "action-cable",
+    "turbo",
     "realtime"
   ],
   "type": "module",
@@ -25,6 +26,14 @@
     "./cabby-web.min.js": {
       "types": "./dist/index.d.ts",
       "import": "./dist/cabby-web.min.js"
+    },
+    "./turbo": {
+      "types": "./dist/turbo.d.ts",
+      "import": "./dist/turbo.js"
+    },
+    "./cabby-web-turbo.min.js": {
+      "types": "./dist/turbo.d.ts",
+      "import": "./dist/cabby-web-turbo.min.js"
     },
     "./package.json": "./package.json"
   },
