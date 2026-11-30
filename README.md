@@ -144,6 +144,10 @@ document.addEventListener("turbo:before-fetch-request", (event) => {
 });
 ```
 
+The id names this client's connection, so what is skipped is this client's own subscriptions. A
+`turbo_stream_from` tag subscribes through Turbo's own connection, which has no id to send: a
+broadcast to it still reaches the page that made the request.
+
 ## Recovery
 
 The client remembers the session id from the server's welcome and the stream position
