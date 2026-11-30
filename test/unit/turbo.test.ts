@@ -387,6 +387,32 @@ test("an element moved in the page (a permanent element) keeps its subscription"
   assert.equal(el.hasAttribute("connected"), true);
 });
 
+test("an element kept in place whose since changes (a morphing refresh) keeps its subscription", (t) => {
+  const { page, turbo } = started(t);
+  const el = page.add(page.source("room", { since: SINCE }));
+  confirm(id("room"));
+  history(id("room"));
+  sent();
+  el.setAttribute("since", String(SINCE + 5));
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent(), [], "the new since is not asked for");
+  offset(id("room"), "still", 1);
+  assert.deepEqual(turbo.from(el), ["still"]);
+});
+
+test("a subscription replaced by a visit is not closed again by its timer", (t) => {
+  const { page } = started(t);
+  const old = page.add(page.source("room", { since: SINCE }));
+  confirm(id("room"));
+  history(id("room"));
+  page.remove(old);
+  sent();
+  page.add(page.source("room", { since: SINCE + 5 }));
+  sent();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent(), [], "the timer of the subscription that was replaced does nothing");
+});
+
 test("elements of a preview with since do not subscribe", (t) => {
   const { page } = started(t);
   page.preview(true);

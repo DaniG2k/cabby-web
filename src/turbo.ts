@@ -65,15 +65,20 @@ export function startTurboStreams(client: Client, options: TurboStreamsOptions =
     return elements;
   };
 
-  const join = (el: HTMLElement, sub: Subscription) => {
+  /** Ends the wait of a subscription that was going to be closed. */
+  const keep = (sub: Subscription) => {
     clearTimeout(closing.get(sub));
     closing.delete(sub);
+  };
+
+  const join = (el: HTMLElement, sub: Subscription) => {
+    keep(sub);
     (sources.get(sub) ?? watch(sub)).add(el);
     mark(sub);
   };
 
   const close = (sub: Subscription) => {
-    closing.delete(sub);
+    keep(sub);
     sources.delete(sub);
     sub.unsubscribe();
   };

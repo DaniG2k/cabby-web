@@ -349,6 +349,8 @@ What `since` cannot promise:
   stream with nothing stored (never used, or all expired) is confirmed too, so a quiet stream is
   not a failure. A page older than the TTL, from Turbo's cache for example, misses what expired.
 - Elements joining a subscription in use do not catch up (see [above](#since-on-the-element)).
+- An element kept in place when the page is refreshed by morphing keeps its subscription: the
+  refreshed page's `since` is not asked for.
 
 ## Server flags
 
