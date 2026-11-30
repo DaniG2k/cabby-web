@@ -1,7 +1,7 @@
 # @cabby/web
 
 The browser client for [Cabby](https://github.com/DaniG2k/cabby), the real-time server. No
-dependencies, about 3.5 KB minified and gzipped. Missed messages come back after a short
+dependencies, about 3.6 KB minified and gzipped. Missed messages come back after a short
 disconnect; signed streams, whispers and presence work out of the box.
 
 ## Install
