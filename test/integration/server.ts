@@ -104,6 +104,12 @@ export async function startServer(args: string[]): Promise<Server> {
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Waits for the next second of the clock and returns it, in unix seconds (the unit of since). */
+export async function nextSecond(): Promise<number> {
+  await sleep(1020 - (Date.now() % 1000));
+  return Math.floor(Date.now() / 1000);
+}
+
 export async function waitFor(check: () => boolean, what: string, timeout = 5000): Promise<void> {
   const deadline = Date.now() + timeout;
   while (!check()) {

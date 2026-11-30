@@ -4,7 +4,7 @@ import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { createClient, type Client } from "../../src/index.ts";
-import { SKIP, startServer, waitFor, type Server } from "./server.ts";
+import { SKIP, nextSecond, startServer, waitFor, type Server } from "./server.ts";
 
 type Call = { path: string; body: Record<string, any> };
 
@@ -92,6 +92,24 @@ describe("channels of an application (HTTP RPC)", { skip: SKIP }, () => {
     await server.broadcast("chat_7", { text: "from the app" });
     await waitFor(() => got.length === 2, "the broadcast");
     assert.deepEqual(got[1], { text: "from the app" });
+  });
+
+  test("a first subscribe with since gets the broadcasts to the channel's streams since then", async () => {
+    await server.broadcast("chat_8", { text: "before" });
+    const since = await nextSecond();
+    await server.broadcast("chat_8", { text: "missed" });
+    const c = createClient(server.url);
+    clients.push(c);
+    const chat = c.channel("ChatChannel", { room: 8 }, { since });
+    const got: unknown[] = [];
+    const history: unknown[] = [];
+    chat.on("message", (data) => got.push(data));
+    chat.on("history", (e) => history.push(e));
+    await waitFor(() => history.length === 1, "the history answer");
+    assert.deepEqual(history, [{ ok: true, initial: true }]);
+    assert.deepEqual(got, [{ text: "missed" }]);
+    const subscribe = calls.find((call) => call.body.command === "subscribe" && call.body.identifier.includes('"room":8'));
+    assert.equal(subscribe?.body.identifier, '{"channel":"ChatChannel","room":8}', "since is not a param");
   });
 
   test("a subscription the application rejects is rejected", async () => {
