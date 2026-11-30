@@ -1,5 +1,5 @@
 import { Emitter } from "./emitter.ts";
-import { Subscription, type Link } from "./subscription.ts";
+import { Subscription, type Link, type SubscriptionOptions } from "./subscription.ts";
 
 const PROTOCOL = "actioncable-v1-ext-json";
 const TOKEN_PROTOCOL = "cabby-token.";
@@ -126,28 +126,31 @@ export class Client extends Emitter<ClientEvents> {
   }
 
   /** A public stream (the server runs with --public_streams or --public). */
-  stream(name: string): Subscription {
-    return this.channel("$pubsub", { stream_name: name });
+  stream(name: string, options?: SubscriptionOptions): Subscription {
+    return this.channel("$pubsub", { stream_name: name }, options);
   }
 
   /** A stream name signed by the application (Cabby.sign_stream in cabby-rails). */
-  signedStream(signedName: string): Subscription {
-    return this.channel("$pubsub", { signed_stream_name: signedName });
+  signedStream(signedName: string, options?: SubscriptionOptions): Subscription {
+    return this.channel("$pubsub", { signed_stream_name: signedName }, options);
   }
 
   /** A Turbo signed stream name (the server runs with --turbo_streams). */
-  turboStream(signedName: string): Subscription {
-    return this.channel("Turbo::StreamsChannel", { signed_stream_name: signedName });
+  turboStream(signedName: string, options?: SubscriptionOptions): Subscription {
+    return this.channel("Turbo::StreamsChannel", { signed_stream_name: signedName }, options);
   }
 
-  /** A channel of the application, with its params. The same identifier gives the same subscription. */
-  channel(name: string, params: Record<string, unknown> = {}): Subscription {
+  /**
+   * A channel of the application, with its params. The same identifier gives the same
+   * subscription; `options.since` applies only to a new one.
+   */
+  channel(name: string, params: Record<string, unknown> = {}, options: SubscriptionOptions = {}): Subscription {
     const rest: Record<string, unknown> = { ...params };
     delete rest.channel; // the name always wins, and stays the first key
     const identifier = JSON.stringify({ channel: name, ...rest });
     const existing = this.#subs.get(identifier);
     if (existing) return existing;
-    const sub = new Subscription(identifier, this.#link);
+    const sub = new Subscription(identifier, this.#link, options.since);
     this.#subs.set(identifier, sub);
     if (this.#welcomed) sub.resume(false);
     return sub;

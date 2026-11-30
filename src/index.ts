@@ -19,5 +19,6 @@ export type {
   PresenceInfo,
   SubscribeEvent,
   SubscriptionEvents,
+  SubscriptionOptions,
   SubscriptionState,
 } from "./subscription.ts";

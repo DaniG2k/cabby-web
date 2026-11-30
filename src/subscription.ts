@@ -17,6 +17,20 @@ export interface SubscribeEvent {
 export interface HistoryEvent {
   /** False when the server could not send the missed messages (no history, or it expired). */
   ok: boolean;
+  /**
+   * Set when the request was the first one, for the messages since the `since` the subscription
+   * was created with; absent for the requests made after a reconnect.
+   */
+  initial?: true;
+}
+
+export interface SubscriptionOptions {
+  /**
+   * A server time in unix seconds (whole seconds): the first subscribe asks for the messages
+   * published to the subscription's streams since then. Used only when the subscription is
+   * created; an existing one is returned as it is.
+   */
+  since?: number;
 }
 
 export interface PresenceEvent {
@@ -101,21 +115,33 @@ export class Subscription extends Emitter<SubscriptionEvents> {
   #historyTimer: unknown;
   /** The history request waiting for its answer; asked again as it is until one comes. */
   #asked: Frame | undefined;
+  /** True until the request for the messages since the creation's `since` has an answer. */
+  #initial: boolean;
   #joined: { id: string; info: unknown } | undefined;
   #joinSent = false;
   #waiters: Waiter[] = [];
   #infoRequests: InfoRequest[] = [];
 
   /** @internal */
-  constructor(identifier: string, link: Link) {
+  constructor(identifier: string, link: Link, since?: number) {
     super();
     this.identifier = identifier;
     this.#link = link;
     this.presence = new Presence(this);
+    this.#syncedAt = since;
+    this.#initial = since !== undefined;
   }
 
   get state(): SubscriptionState {
     return this.#current;
+  }
+
+  /**
+   * The server time, in unix seconds, up to which this subscription has delivered every message
+   * from its start (or its `since`); undefined until it is confirmed, unless created with `since`.
+   */
+  get syncedAt(): number | undefined {
+    return this.#syncedAt;
   }
 
   /** Resolves once the server confirms the subscription; rejects if it refuses it. */
@@ -234,7 +260,8 @@ export class Subscription extends Emitter<SubscriptionEvents> {
         this.#syncedAt = this.#link.serverNow();
         this.#asked = undefined;
         for (const position of this.#positions.values()) position.gaps = [];
-        if (waiting) this.emit("history", { ok: frame.type === "confirm_history" });
+        if (waiting) this.#reportHistory(frame.type === "confirm_history");
+        this.#initial = false;
         return;
       }
       case "presence":
@@ -305,8 +332,12 @@ export class Subscription extends Emitter<SubscriptionEvents> {
     this.#historyTimer = setTimeout(() => {
       // No answer: deliver what arrived, as it arrived; the next reconnect asks the same again.
       this.#release(false);
-      this.emit("history", { ok: false });
+      this.#reportHistory(false);
     }, this.#link.historyTimeout);
+  }
+
+  #reportHistory(ok: boolean): void {
+    this.emit("history", this.#initial ? { ok, initial: true } : { ok });
   }
 
   /** Forgets the held messages and the wait for the history answer. */
